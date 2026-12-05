@@ -3,11 +3,16 @@ Celery Task Queue Configuration for Background Workers & Periodic Beat Schedules
 Uses Redis broker and result backend.
 """
 
+import asyncio
+import logging
 import os
 from celery import Celery
 from celery.schedules import crontab
+from celery.signals import task_failure
 
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 celery_app = Celery(
     "shopno_jatra_tasks",
@@ -20,6 +25,7 @@ celery_app = Celery(
         "app.tasks.ledger_tasks",
         "app.tasks.kyc_tasks",
         "app.tasks.travel_automation_tasks",
+        "app.tasks.monitoring_tasks",
     ],
 )
 
@@ -104,5 +110,72 @@ celery_app.conf.update(
             "schedule": crontab(minute="*/15"),
             "options": {"queue": "default"},
         },
+        # 12. Continuous Production Health Watchdog (every 1 minute)
+        "system-watchdog-sweep-every-minute": {
+            "task": "system_watchdog_sweep_task",
+            "schedule": crontab(minute="*/1"),
+            "options": {"queue": "default"},
+        },
+        # 13. Transactional Outbox Delivery Worker (every 1 minute)
+        "process-notification-outbox-every-minute": {
+            "task": "process_notification_outbox_task",
+            "schedule": crontab(minute="*/1"),
+            "options": {"queue": "default"},
+        },
+        # 14. User-Set Timed & Recurring Notifications Processor (every 1 minute)
+        "process-scheduled-notifications-every-minute": {
+            "task": "process_scheduled_notifications_task",
+            "schedule": crontab(minute="*/1"),
+            "options": {"queue": "default"},
+        },
+        # 15. Personalized Automatic Travel Notifications Sweep (hourly at :20)
+        "dispatch-automatic-personalized-notifications-hourly": {
+            "task": "dispatch_automatic_notifications_task",
+            "schedule": crontab(minute=20),
+            "options": {"queue": "default"},
+        },
     },
 )
+
+
+@task_failure.connect
+def notify_superadmin_on_celery_failure(
+    sender=None,
+    task_id=None,
+    exception=None,
+    args=None,
+    kwargs=None,
+    einfo=None,
+    **extra,
+):
+    """Automatically notifies SuperAdmins with full traceback whenever a Celery background task crashes."""
+    try:
+        from app.services.incident_alert_service import incident_alert_service
+
+        task_name = getattr(sender, "name", str(sender or "unknown_task"))
+        tb_text = getattr(einfo, "traceback", None) or repr(exception)
+
+        async def _send() -> None:
+            await incident_alert_service.report_incident(
+                title=f"Celery Task Crash: {task_name}",
+                message=str(exception) or "Background worker task raised an unhandled exception",
+                severity="critical",
+                source="celery_task",
+                service_name="shopno_celery_worker",
+                error_type=type(exception).__name__ if exception else "TaskFailure",
+                endpoint=f"celery://{task_name}",
+                traceback_text=tb_text,
+                extra_context={
+                    "task_id": task_id,
+                    "args": str(args)[:300],
+                    "kwargs": str(kwargs)[:300],
+                },
+            )
+
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(_send())
+        except RuntimeError:
+            asyncio.run(_send())
+    except Exception as signal_err:
+        logger.debug(f"Celery failure SuperAdmin alert skipped: {signal_err}")

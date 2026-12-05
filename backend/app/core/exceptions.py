@@ -215,6 +215,7 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(SQLAlchemyError)
     async def db_exception_handler(request: Request, exc: SQLAlchemyError):
         logger.error(f"Database error on {request.url.path}: {exc}", exc_info=True)
+        _schedule_superadmin_crash_alert(request, exc, source="sqlalchemy_error")
         detail = str(exc) if settings.DEBUG else "A persistence layer error occurred. Please try again later."
         return create_problem_response(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -227,6 +228,7 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(Exception)
     async def generic_exception_handler(request: Request, exc: Exception):
         logger.error(f"Unhandled exception on {request.url.path}: {exc}", exc_info=True)
+        _schedule_superadmin_crash_alert(request, exc, source="fastapi_unhandled")
         detail = str(exc) if settings.DEBUG else "An unexpected error occurred while processing your request."
         return create_problem_response(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -235,3 +237,37 @@ def register_exception_handlers(app: FastAPI) -> None:
             instance=str(request.url.path),
             code="INTERNAL_SERVER_ERROR",
         )
+
+
+def _schedule_superadmin_crash_alert(request: Request, exc: Exception, *, source: str) -> None:
+    """Schedules non-blocking SuperAdmin crash alert with full sanitized request context."""
+    import asyncio
+    from app.services.incident_alert_service import incident_alert_service
+
+    corr_id = get_correlation_id()
+    headers = dict(request.headers)
+    query_params = dict(request.query_params)
+    endpoint = str(request.url.path)
+    method = request.method
+
+    async def _runner() -> None:
+        try:
+            await incident_alert_service.report_exception(
+                exc,
+                source=source,
+                service_name="shopno_api",
+                severity="critical",
+                endpoint=endpoint,
+                http_method=method,
+                headers=headers,
+                query_params=query_params,
+                correlation_id=corr_id,
+            )
+        except Exception as alert_err:
+            logger.debug(f"SuperAdmin crash alert dispatch skipped: {alert_err}")
+
+    try:
+        loop = asyncio.get_running_loop()
+        loop.create_task(_runner())
+    except RuntimeError:
+        pass

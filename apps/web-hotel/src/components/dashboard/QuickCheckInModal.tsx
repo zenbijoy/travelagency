@@ -8,6 +8,7 @@ interface QuickCheckInModalProps {
   onClose: () => void;
   availableRooms: RoomUnit[];
   onSubmit: (data: {
+    bookingReference: string;
     guestName: string;
     guestPhone: string;
     guestEmail: string;
@@ -26,8 +27,9 @@ export const QuickCheckInModal: React.FC<QuickCheckInModalProps> = ({
   availableRooms,
   onSubmit,
 }) => {
+  const [bookingReference, setBookingReference] = useState('');
   const [guestName, setGuestName] = useState('');
-  const [guestPhone, setGuestPhone] = useState('+880 1');
+  const [guestPhone, setGuestPhone] = useState('');
   const [guestEmail, setGuestEmail] = useState('');
   const [guestNidPassport, setGuestNidPassport] = useState('');
   const [selectedRoomId, setSelectedRoomId] = useState(availableRooms[0]?.id || '');
@@ -46,6 +48,10 @@ export const QuickCheckInModal: React.FC<QuickCheckInModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!bookingReference.trim()) {
+      setError('Confirmed booking reference is required for express check-in');
+      return;
+    }
     if (!guestName.trim()) {
       setError('Guest full name is required');
       return;
@@ -56,9 +62,10 @@ export const QuickCheckInModal: React.FC<QuickCheckInModalProps> = ({
     }
     setError(null);
     onSubmit({
+      bookingReference: bookingReference.trim(),
       guestName: guestName.trim(),
       guestPhone: guestPhone.trim(),
-      guestEmail: guestEmail.trim() || `${guestName.toLowerCase().replace(/\s+/g, '')}@gmail.com`,
+      guestEmail: guestEmail.trim(),
       guestNidPassport: guestNidPassport.trim() || 'NID-VERIFIED-DESK',
       roomUnitId: selectedRoom.id,
       totalNights,
@@ -73,8 +80,8 @@ export const QuickCheckInModal: React.FC<QuickCheckInModalProps> = ({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="Front Desk Quick Check-In"
-      description="Register walk-in guest and instantly issue digital key"
+      title="Front Desk Express Check-In"
+      description="Verify confirmed booking reference, assign room unit, and issue digital key"
       maxWidth="2xl"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -83,6 +90,20 @@ export const QuickCheckInModal: React.FC<QuickCheckInModalProps> = ({
             {error}
           </div>
         )}
+
+        <div>
+          <label className="block text-xs font-semibold text-slate-300 mb-1">
+            Confirmed Booking Reference *
+          </label>
+          <input
+            type="text"
+            required
+            placeholder="e.g. SJ-2026-88421"
+            value={bookingReference}
+            onChange={(e) => setBookingReference(e.target.value)}
+            className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-white font-mono focus:outline-none focus:border-emerald-500"
+          />
+        </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* Guest Name */}

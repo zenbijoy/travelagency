@@ -247,9 +247,28 @@ class CatalogItem(BaseModel):
     rating: float = Field(4.5, ge=0.0, le=5.0)
     reviews_count: int = Field(0, ge=0)
     image_url: Optional[str] = None
+    duration_days: Optional[int] = Field(None, ge=1, le=30)
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    highlights: List[str] = Field(default_factory=list)
     features: RecommendationFeatureTaxonomy = Field(default_factory=RecommendationFeatureTaxonomy)
     tags: List[str] = Field(default_factory=list)
     metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class ScoreBreakdown(BaseModel):
+    """Transparent multi-stage scoring breakdown for explainability."""
+    content_similarity: float = Field(0.0, ge=0.0, le=1.0)
+    semantic_similarity: float = Field(0.0, ge=0.0, le=1.0)
+    bm25_lexical_score: float = Field(0.0, ge=0.0, le=1.0)
+    rrf_fusion_score: float = Field(0.0, ge=0.0, le=1.0)
+    collaborative_score: float = Field(0.0, ge=0.0, le=1.0)
+    thompson_bandit_score: float = Field(0.0, ge=0.0, le=1.0)
+    linucb_contextual_score: float = Field(0.0, ge=0.0, le=1.0)
+    budget_elasticity: float = Field(1.0, ge=0.0, le=1.0)
+    weather_suitability: float = Field(1.0, ge=0.0, le=1.0)
+    geo_proximity_score: float = Field(1.0, ge=0.0, le=1.0)
+    vibe_authenticity: float = Field(1.0, ge=0.0, le=1.0)
 
 
 class ScoredRecommendation(BaseModel):
@@ -263,6 +282,15 @@ class ScoredRecommendation(BaseModel):
     content_similarity: float = Field(..., ge=0.0, le=1.0)
     collaborative_score: float = Field(..., ge=0.0, le=1.0)
     bandit_boost: float = Field(0.0, ge=0.0, le=1.0)
+    semantic_score: float = Field(0.0, ge=0.0, le=1.0)
+    bm25_score: float = Field(0.0, ge=0.0, le=1.0)
+    linucb_score: float = Field(0.0, ge=0.0, le=1.0)
+    weather_score: float = Field(1.0, ge=0.0, le=1.0)
+    weather_advisory: Optional[str] = None
+    distance_km: Optional[float] = None
+    duration_days: Optional[int] = None
+    highlights: List[str] = Field(default_factory=list)
+    score_breakdown: Optional[ScoreBreakdown] = None
     match_reasons: List[str] = Field(default_factory=list)
     price: float = Field(0.0, ge=0.0)
     rating: float = Field(0.0, ge=0.0, le=5.0)
@@ -273,7 +301,7 @@ class ScoredRecommendation(BaseModel):
 
 
 class RecommendationRequest(BaseModel):
-    """Payload requesting hybrid recommendations."""
+    """Payload requesting hybrid multi-stage recommendations."""
     user_id: Optional[str] = None
     item_type: Optional[CatalogItemType] = None
     session_features: Optional[RecommendationFeatureTaxonomy] = None
@@ -284,6 +312,21 @@ class RecommendationRequest(BaseModel):
         default_factory=list,
         description="List of catalog item IDs the user previously booked, saved, or dwelled upon"
     )
+    natural_query: Optional[str] = Field(
+        None,
+        max_length=400,
+        description="Free-text English or Banglish travel query (e.g. 'quiet hill tour under 12000')",
+    )
+    origin_city: Optional[str] = Field(None, max_length=100)
+    origin_lat: Optional[float] = Field(None, ge=-90.0, le=90.0)
+    origin_lon: Optional[float] = Field(None, ge=-180.0, le=180.0)
+    travel_date: Optional[str] = Field(None, description="ISO date YYYY-MM-DD")
+    duration_days: Optional[int] = Field(None, ge=1, le=30)
+    max_price: Optional[float] = Field(None, ge=0.0)
+    travelers_count: Optional[int] = Field(None, ge=1, le=50)
+    enable_diversity: bool = Field(True, description="Apply MMR diversity reranking")
+    diversity_lambda: float = Field(0.82, ge=0.1, le=1.0)
+    enable_weather_enrichment: bool = Field(True, description="Include Open-Meteo weather & marine safety scoring")
 
 
 class RecommendationResponse(BaseModel):
@@ -294,7 +337,9 @@ class RecommendationResponse(BaseModel):
     is_cold_start: bool
     top_bandit_arm: Optional[str] = None
     latency_ms: float
-    engine_version: str = "2.4.0-hybrid"
+    engine_version: str = "4.0.0-multi-stage-hybrid"
+    parsed_intent: Optional[Dict[str, Any]] = None
+    microservices_used: List[str] = Field(default_factory=list)
 
 
 class BanditArmState(BaseModel):
@@ -307,9 +352,37 @@ class BanditArmState(BaseModel):
     pulls_count: int = Field(0, ge=0)
 
 
+class LinUCBArmState(BaseModel):
+    """Contextual LinUCB Disjoint Linear Bandit Arm Diagnostics."""
+    arm_id: str
+    region_name: str
+    updates_count: int = Field(0, ge=0)
+    theta_norm: float = Field(0.0, ge=0.0)
+    top_context_weights: Dict[str, float] = Field(default_factory=dict)
+
+
 class BanditFeedbackRequest(BaseModel):
-    """Feedback payload for Thompson Sampling bandit updates."""
+    """Feedback payload for Thompson Sampling & LinUCB contextual bandit updates."""
     arm_id: str = Field(..., description="Target region arm (e.g. coxs_bazar, sylhet, sajek, sundarbans)")
     reward: float = Field(..., ge=0.0, le=1.0, description="1.0 for conversion/click, 0.0 for bounce")
     user_id: Optional[str] = None
     item_id: Optional[str] = None
+    context_features: Optional[List[float]] = Field(
+        None,
+        description="Optional 8D context vector used during recommendation for LinUCB update",
+    )
+
+
+class MicroserviceHealthItem(BaseModel):
+    name: str
+    tier: str
+    status: str
+    free_oss: bool = True
+    endpoint: Optional[str] = None
+    latency_ms: Optional[float] = None
+    details: Optional[str] = None
+
+
+class MicroservicesHealthResponse(BaseModel):
+    overall_status: str
+    services: List[MicroserviceHealthItem] = Field(default_factory=list)

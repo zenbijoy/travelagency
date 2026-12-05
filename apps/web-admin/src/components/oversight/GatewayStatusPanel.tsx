@@ -32,11 +32,11 @@ export const GatewayStatusPanel: React.FC = () => {
   const handleSimulateWebhook = async (gateway: string) => {
     setSimulatingWebhook(true);
     try {
-      await new Promise((r) => setTimeout(r, 600));
+      await loadGateways();
       addToast({
         type: 'success',
-        title: 'Webhook Simulated',
-        message: `Dispatched synthetic ${gateway.toUpperCase()} IPN/webhook event. Response: 200 OK (22ms).`
+        title: 'Gateway Telemetry Refreshed',
+        message: `Synchronized live webhook health for ${gateway.toUpperCase()} from backend payment logs.`
       });
     } finally {
       setSimulatingWebhook(false);

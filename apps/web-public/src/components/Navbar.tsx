@@ -5,12 +5,12 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useTheme } from '../lib/theme-context';
 import { SunIcon, MoonIcon, MenuIcon, XIcon, CompassIcon } from './icons';
+import { NotificationBell } from './NotificationBell';
 
 export function Navbar() {
   const pathname = usePathname();
   const { theme, toggleTheme } = useTheme();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [currency, setCurrency] = useState<'BDT' | 'USD'>('BDT');
 
   const navLinks = [
     { href: '/', label: 'Home' },
@@ -18,6 +18,9 @@ export function Navbar() {
     { href: '/hotels', label: 'Hotels' },
     { href: '/tours', label: 'Tours' },
     { href: '/destinations', label: 'Destinations' },
+    { href: '/planner', label: 'AI Planner' },
+    { href: '/wishlist', label: 'Wishlist' },
+    { href: '/compare', label: 'Compare' },
   ];
 
   return (
@@ -41,7 +44,7 @@ export function Navbar() {
         {/* Desktop Nav Links */}
         <nav className="hidden items-center gap-1 md:flex">
           {navLinks.map((link) => {
-            const isActive = pathname === link.href;
+            const isActive = link.href === '/' ? pathname === '/' : pathname === link.href || pathname.startsWith(`${link.href}/`);
             return (
               <Link
                 key={link.href}
@@ -58,16 +61,9 @@ export function Navbar() {
           })}
         </nav>
 
-        {/* Right Actions: Currency, Theme, Auth */}
+        {/* Right Actions: Notifications, Theme, Auth */}
         <div className="hidden items-center gap-3 md:flex">
-          {/* Currency Toggle */}
-          <button
-            onClick={() => setCurrency(currency === 'BDT' ? 'USD' : 'BDT')}
-            className="flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-            title="Toggle currency"
-          >
-            <span>{currency === 'BDT' ? '৳ BDT' : '$ USD'}</span>
-          </button>
+          <NotificationBell />
 
           {/* Theme Toggle */}
           <button
@@ -102,6 +98,8 @@ export function Navbar() {
           </button>
           <button
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+            aria-expanded={mobileMenuOpen}
+            aria-controls="mobile-navigation"
             className="rounded-lg p-2 text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
             aria-label="Open menu"
           >
@@ -112,7 +110,7 @@ export function Navbar() {
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
-        <div className="border-b border-slate-200 bg-white px-4 py-4 dark:border-slate-800 dark:bg-slate-900 md:hidden">
+        <nav id="mobile-navigation" aria-label="Mobile navigation" className="border-b border-slate-200 bg-white px-4 py-4 dark:border-slate-800 dark:bg-slate-900 md:hidden">
           <div className="flex flex-col gap-2">
             {navLinks.map((link) => (
               <Link
@@ -120,7 +118,7 @@ export function Navbar() {
                 href={link.href}
                 onClick={() => setMobileMenuOpen(false)}
                 className={`rounded-lg px-3 py-2 text-base font-semibold ${
-                  pathname === link.href
+                  (link.href === '/' ? pathname === '/' : pathname === link.href || pathname.startsWith(`${link.href}/`))
                     ? 'bg-navy-50 text-navy-900 dark:bg-navy-950 dark:text-gold-400'
                     : 'text-slate-700 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800'
                 }`}
@@ -128,15 +126,6 @@ export function Navbar() {
                 {link.label}
               </Link>
             ))}
-            <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800">
-              <span className="text-sm font-medium text-slate-500 dark:text-slate-400">Currency</span>
-              <button
-                onClick={() => setCurrency(currency === 'BDT' ? 'USD' : 'BDT')}
-                className="rounded border border-slate-200 px-3 py-1 text-xs font-bold dark:border-slate-700"
-              >
-                {currency === 'BDT' ? '৳ BDT' : '$ USD'}
-              </button>
-            </div>
             <Link
               href="/auth/login"
               onClick={() => setMobileMenuOpen(false)}
@@ -145,7 +134,7 @@ export function Navbar() {
               Sign In
             </Link>
           </div>
-        </div>
+        </nav>
       )}
     </header>
   );

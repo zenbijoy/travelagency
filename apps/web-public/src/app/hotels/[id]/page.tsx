@@ -20,17 +20,21 @@ export default function HotelDetailPage() {
 
   const [hotel, setHotel] = useState<Hotel | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [selectedRoom, setSelectedRoom] = useState<HotelRoom | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   useEffect(() => {
     async function load() {
-      const data = await getHotelById(id);
-      setHotel(data);
-      if (data?.rooms?.length) {
-        setSelectedRoom(data.rooms[0]);
+      try {
+        const data = await getHotelById(id);
+        setHotel(data);
+        if (data?.rooms?.length) setSelectedRoom(data.rooms[0]);
+      } catch {
+        setLoadError(true);
+      } finally {
+        setLoading(false);
       }
-      setLoading(false);
     }
     load();
   }, [id]);
@@ -41,6 +45,10 @@ export default function HotelDetailPage() {
         <div className="h-10 w-10 animate-spin rounded-full border-4 border-slate-200 border-t-gold-500" />
       </div>
     );
+  }
+
+  if (loadError) {
+    return <section role="alert" className="mx-auto max-w-3xl px-4 py-20 text-center"><h1 className="text-2xl font-bold">Hotel details are temporarily unavailable</h1><p className="mt-3 text-slate-600">The listing service did not return this hotel. Try again in a moment.</p><button onClick={() => window.location.reload()} className="mt-6 rounded-lg bg-navy-900 px-5 py-3 font-semibold text-white">Retry</button></section>;
   }
 
   if (!hotel) {
@@ -78,10 +86,10 @@ export default function HotelDetailPage() {
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
             <div className="flex items-center gap-2">
-              <span className="flex items-center gap-1 rounded-md bg-gold-100 px-2.5 py-0.5 text-xs font-bold text-gold-900 dark:bg-gold-950 dark:text-gold-300">
+              {hotel.starRating > 0 && <span className="flex items-center gap-1 rounded-md bg-gold-100 px-2.5 py-0.5 text-xs font-bold text-gold-900 dark:bg-gold-950 dark:text-gold-300">
                 <StarIcon className="h-3.5 w-3.5" fill="#E5A93C" />
                 {hotel.starRating}-star category
-              </span>
+              </span>}
               <span className="text-xs font-semibold text-slate-500">{hotel.division} Division</span>
             </div>
             <h1 className="mt-2 font-heading text-3xl font-extrabold text-navy-900 dark:text-white sm:text-4xl">
@@ -94,12 +102,12 @@ export default function HotelDetailPage() {
           </div>
 
           <div className="flex items-center gap-3">
-            <div className="text-right">
-              <div className="text-xs text-slate-400">Estimated nightly rate from</div>
+            {(hotel.startingPriceValue || 0) > 0 && <div className="text-right">
+              <div className="text-xs text-slate-400">Published nightly estimate</div>
               <div className="text-2xl font-extrabold text-navy-900 dark:text-gold-400">
-                ৳ {hotel.startingPriceBDT.toLocaleString()}
+                {hotel.priceCurrency || 'BDT'} {(hotel.startingPriceValue || 0).toLocaleString()}
               </div>
-            </div>
+            </div>}
             <button
               onClick={() => setIsModalOpen(true)}
               className="rounded-xl bg-navy-900 px-6 py-3 font-heading text-sm font-bold text-white shadow-md hover:bg-navy-800 dark:bg-gold-500 dark:text-navy-950"
@@ -219,7 +227,7 @@ export default function HotelDetailPage() {
 
                         <div className="text-right">
                           <div className="text-xl font-extrabold text-navy-900 dark:text-gold-400">
-                            ৳ {room.basePriceBDT.toLocaleString()}
+                            {room.priceCurrency || 'BDT'} {(room.basePriceValue ?? room.basePriceBDT).toLocaleString()}
                           </div>
                           <div className="text-[10px] text-slate-400">per night + tax</div>
                           <button
@@ -245,15 +253,11 @@ export default function HotelDetailPage() {
               <div className="flex items-center justify-between">
                 <div>
                   <h2 className="font-heading text-xl font-bold text-navy-900 dark:text-white">
-                    Verified Guest Reviews
+                    Guest rating
                   </h2>
                   <div className="mt-1 flex items-center gap-2">
-                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-600 text-xs font-bold text-white">
-                      {hotel.reviewScore}
-                    </span>
-                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                      Overall Rating ({hotel.reviewCount} reviews)
-                    </span>
+                    {hotel.reviewScore > 0 && <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-600 text-xs font-bold text-white">{hotel.reviewScore}</span>}
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300">{hotel.reviewCount > 0 ? `From ${hotel.reviewCount} reviews` : 'Review details are not available for this listing.'}</span>
                   </div>
                 </div>
               </div>
@@ -291,7 +295,7 @@ export default function HotelDetailPage() {
                 </div>
                 <div className="text-right">
                   <div className="text-xl font-extrabold text-navy-900 dark:text-gold-400">
-                    ৳ {activeRoom?.basePriceBDT.toLocaleString()}
+                    {activeRoom?.priceCurrency || 'BDT'} {(activeRoom?.basePriceValue ?? activeRoom?.basePriceBDT)?.toLocaleString()}
                   </div>
                   <div className="text-[10px] text-slate-400">/ night</div>
                 </div>
@@ -299,20 +303,12 @@ export default function HotelDetailPage() {
 
               <div className="mt-6 space-y-3 rounded-2xl bg-slate-50 p-4 text-xs dark:bg-slate-800">
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Check-in:</span>
-                  <strong className="text-navy-900 dark:text-white">12:00 PM</strong>
+                  <span className="text-slate-500">Room rate:</span>
+                  <strong className="text-navy-900 dark:text-white">Listing estimate</strong>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Check-out:</span>
-                  <strong className="text-navy-900 dark:text-white">11:00 AM</strong>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Breakfast:</span>
-                  <strong className="text-emerald-600 dark:text-emerald-400">Included (Free)</strong>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Cancellation:</span>
-                  <strong className="text-slate-700 dark:text-slate-300">Free before 24 hrs</strong>
+                  <span className="text-slate-500">Availability & terms:</span>
+                  <strong className="text-slate-700 dark:text-slate-300">Confirm with supplier</strong>
                 </div>
               </div>
 
@@ -320,12 +316,12 @@ export default function HotelDetailPage() {
                 onClick={() => setIsModalOpen(true)}
                 className="mt-6 w-full rounded-xl bg-navy-900 py-3.5 font-heading text-sm font-bold text-white shadow-md hover:bg-navy-800 dark:bg-gold-500 dark:text-navy-950"
               >
-                Instant Checkout
+                Check booking availability
               </button>
 
               <div className="mt-4 flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
                 <ShieldCheckIcon className="h-4 w-4 text-emerald-500" />
-                <span>ShopnoJatra Best Rate Guarantee</span>
+                <span>Checkout is currently unavailable</span>
               </div>
             </div>
           </div>
@@ -340,7 +336,7 @@ export default function HotelDetailPage() {
           productId={hotel.id}
           productTitle={hotel.name}
           destinationCity={hotel.city}
-          basePriceBDT={activeRoom.basePriceBDT}
+          basePriceBDT={activeRoom.priceCurrency === 'BDT' ? activeRoom.basePriceBDT : 0}
           roomId={activeRoom.id}
           roomName={activeRoom.name}
         />

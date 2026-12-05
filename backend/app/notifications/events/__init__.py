@@ -14,8 +14,11 @@ from app.notifications.events.registry import (
 from app.notifications.events.user import (
     UserLoyaltyPointsAwardedEvent,
     UserLoyaltyTierUpgradedEvent,
+    UserNotificationSnoozedReminderEvent,
     UserProfileUpdatedEvent,
     UserRegisteredEvent,
+    UserScheduledReminderEvent,
+    UserTestNotificationEvent,
 )
 
 # Security & Defense Events (Category 2)
@@ -88,6 +91,9 @@ __all__ = [
     "UserProfileUpdatedEvent",
     "UserLoyaltyTierUpgradedEvent",
     "UserLoyaltyPointsAwardedEvent",
+    "UserScheduledReminderEvent",
+    "UserNotificationSnoozedReminderEvent",
+    "UserTestNotificationEvent",
     # Security (4)
     "OtpRequestedEvent",
     "NewDeviceLoginEvent",

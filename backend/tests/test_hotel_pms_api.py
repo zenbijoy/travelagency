@@ -444,3 +444,34 @@ async def test_dynamic_yield_pricing_and_pms_analytics(client: AsyncClient, setu
     kpi = res_kpi.json()
     assert kpi["total_units"] == 2
     assert kpi["vacant_clean_units"] == 2
+
+
+@pytest.mark.asyncio
+async def test_hotel_pms_reservations_guests_and_staff_directories(
+    client: AsyncClient, setup_hotel_pms_entities
+):
+    hotel_id = setup_hotel_pms_entities["hotel_id"]
+    staff_token = make_test_jwt(setup_hotel_pms_entities["staff_user_id"], role="authenticated")
+    outsider_token = make_test_jwt(uuid.uuid4(), role="authenticated")
+    staff_headers = {"Authorization": f"Bearer {staff_token}"}
+    outsider_headers = {"Authorization": f"Bearer {outsider_token}"}
+
+    # Outsider must be rejected with 403
+    for path in ("reservations", "guests", "staff"):
+        denied = await client.get(f"/api/v1/hotel-pms/{hotel_id}/{path}", headers=outsider_headers)
+        assert denied.status_code == 403, denied.text
+
+    # Staff can list reservations, guests, and staff
+    res_list = await client.get(f"/api/v1/hotel-pms/{hotel_id}/reservations", headers=staff_headers)
+    assert res_list.status_code == 200, res_list.text
+    assert isinstance(res_list.json(), list)
+
+    guest_list = await client.get(f"/api/v1/hotel-pms/{hotel_id}/guests", headers=staff_headers)
+    assert guest_list.status_code == 200, guest_list.text
+    assert isinstance(guest_list.json(), list)
+
+    staff_list = await client.get(f"/api/v1/hotel-pms/{hotel_id}/staff", headers=staff_headers)
+    assert staff_list.status_code == 200, staff_list.text
+    staff_rows = staff_list.json()
+    assert len(staff_rows) >= 1
+    assert staff_rows[0]["role"] == "front_desk"

@@ -32,6 +32,7 @@ import { useBookingStore } from "../store/bookingStore";
 import { bookingRepository } from "../services/repositories/booking";
 import { supabase } from "../utils/supabase";
 import { generateDynamicFlights } from "../data/flightCatalog";
+import { flightGdsService, FlightGdsOffer } from "../services/flightGdsService";
 import { PriceAlertCard } from "../components/flights/PriceAlertCard";
 import { FlexibleDateSelector } from "../components/flights/FlexibleDateSelector";
 import { FlightSeatPickerModal } from "../components/flights/FlightSeatPickerModal";
@@ -484,103 +485,167 @@ export function FlightsScreen() {
     loadAirportsAndRoutes();
   }, []);
 
-  // 2. Live Data Flow: Replace mock flights with travelRepository.searchFlights()
+  // 2. Live Flight GDS Data Flow: Direct Amadeus & Airline GDS Integration
   const totalPassengersCount = passengers.adults + passengers.children + passengers.infants;
 
   const fetchLiveFlights = useCallback(async () => {
     setLoading(true);
     setFetchError(null);
     try {
-      // Map cabin class to repository filter format
-      let repoCabin: "economy" | "premium_economy" | "business" | "first" = "economy";
-      if (cabinClass === "Premium") repoCabin = "premium_economy";
-      else if (cabinClass === "Business") repoCabin = "business";
-      else if (cabinClass === "First") repoCabin = "first";
-
-      const searchFilters: FlightSearchFilters = {
-        originCode: originAirport.code,
-        destinationCode: destAirport.code,
-        departureDate: departureIso,
-        returnDate: activeTab === "Round-trip" ? returnIso : undefined,
-        cabinClass: repoCabin,
-        passengers: totalPassengersCount,
-      };
-
-      // Call live travelRepository.searchFlights()
-      const searchResults: FlightSearchResult[] = await travelRepository.searchFlights(searchFilters);
-
       let results: FlightItem[] = [];
 
-      if (searchResults && searchResults.length > 0) {
-        results = searchResults.map((r) => {
-          const stops = r.stops_count ?? (r.is_direct ? 0 : 1);
-          const depTime = r.departure_time
-            ? r.departure_time.includes("T")
-              ? new Date(r.departure_time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-              : r.departure_time
-            : "08:30 AM";
-          const arrTime = r.arrival_time
-            ? r.arrival_time.includes("T")
-              ? new Date(r.arrival_time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-              : r.arrival_time
-            : "11:45 AM";
-
-          return {
-            id: r.id || `fl-${r.flight_number}-${Date.now()}`,
-            flight_number: r.flight_number || "FL-302",
-            departure_time: depTime,
-            arrival_time: arrTime,
-            flight_duration: r.duration_minutes || 180,
-            stops: stops,
-            aircraft_type: stops === 0 ? "Boeing 787-9 Dreamliner" : "Airbus A350-900",
-            cabin_class: cabinClass,
-            base_price: Number(r.base_price) || 280,
-            currency: r.currency || "USD",
-            total_seats: 250,
-            available_seats: r.seats_available || 18,
-            baggage_allowance:
-              cabinClass === "First"
-                ? "40 kg check-in + 14 kg cabin"
-                : cabinClass === "Business"
-                ? "32 kg check-in + 10 kg cabin"
-                : cabinClass === "Premium"
-                ? "25 kg check-in + 8 kg cabin"
-                : "20 kg check-in + 7 kg cabin",
-            amenities: ["In-flight meal", "Free Wi-Fi", "USB Power", "Seatback HD Screen"],
-            layover_info: stops === 0 ? "Nonstop direct flight (0 layover)" : "1 Stop · 1h 45m Layover",
-            cancellation_policy: "Free cancellation within 24 hours of booking. Standard airline refund policy applies.",
-            departure_airport: {
-              iata_code: r.departure_airport_code || originAirport.code,
-              name: originAirport.name,
-              city: r.departure_city || originAirport.city,
-              country: originAirport.country,
-            },
-            arrival_airport: {
-              iata_code: r.arrival_airport_code || destAirport.code,
-              name: destAirport.name,
-              city: r.arrival_city || destAirport.city,
-              country: destAirport.country,
-            },
-            airline: {
-              name: r.airline_name || "Partner Carrier",
-              iata_code: r.airline_code || "PA",
-              logo_url: r.airline_logo,
-            },
-            is_live_db: true,
-          };
+      // 1. Primary: Live Amadeus / Travelport GDS & Real Airline Flights Feed
+      try {
+        const gdsOffers = await flightGdsService.searchFlights({
+          origin: originAirport.code,
+          destination: destAirport.code,
+          departure_date: departureIso,
+          return_date: activeTab === "Round-trip" ? returnIso : undefined,
+          adults: passengers.adults,
+          children: passengers.children,
+          infants: passengers.infants,
+          travel_class: cabinClass.toUpperCase(),
         });
+
+        if (gdsOffers && gdsOffers.length > 0) {
+          results = gdsOffers.map((offer) => {
+            const depDate = new Date(offer.departure_time);
+            const arrDate = new Date(offer.arrival_time);
+            const depTime = !isNaN(depDate.getTime())
+              ? depDate.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+              : "08:30 AM";
+            const arrTime = !isNaN(arrDate.getTime())
+              ? arrDate.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+              : "11:45 AM";
+            const durationMin = (!isNaN(depDate.getTime()) && !isNaN(arrDate.getTime()))
+              ? Math.max(30, Math.round((arrDate.getTime() - depDate.getTime()) / 60000))
+              : 60;
+
+            return {
+              id: offer.id,
+              flight_number: offer.flight_number,
+              departure_time: depTime,
+              arrival_time: arrTime,
+              flight_duration: durationMin,
+              stops: offer.stops,
+              aircraft_type: offer.segments?.[0]?.aircraft || "Boeing 787-9 Dreamliner",
+              cabin_class: cabinClass,
+              base_price: offer.base_fare_bdt,
+              currency: offer.currency || "BDT",
+              total_seats: 180,
+              available_seats: offer.seats_available,
+              baggage_allowance: offer.segments?.[0]?.baggage_allowance || "20 kg check-in + 7 kg cabin",
+              amenities: ["In-flight meal", "Free Wi-Fi", "USB Power", "Seatback Screen"],
+              layover_info: offer.stops === 0 ? "Nonstop direct flight (0 layover)" : `${offer.stops} Stop`,
+              cancellation_policy: offer.is_refundable ? "Standard Airline Refund Policy" : "Non-refundable",
+              departure_airport: {
+                iata_code: offer.origin_iata,
+                name: originAirport.name,
+                city: originAirport.city,
+                country: originAirport.country,
+              },
+              arrival_airport: {
+                iata_code: offer.destination_iata,
+                name: destAirport.name,
+                city: destAirport.city,
+                country: destAirport.country,
+              },
+              airline: {
+                name: offer.airline_name,
+                iata_code: offer.airline_code,
+              },
+              is_live_db: true,
+              raw_offer: offer,
+            } as FlightItem;
+          });
+        }
+      } catch (gdsErr) {
+        console.warn("Live Flight GDS search error, querying database repository:", gdsErr);
       }
 
-      // If database has no entries for this specific pair, use dynamic flight generator
+      // 2. Secondary: Query database flights via travelRepository
       if (results.length === 0) {
-        results = generateDynamicFlights(originAirport, destAirport, cabinClass as any);
+        let repoCabin: "economy" | "premium_economy" | "business" | "first" = "economy";
+        if (cabinClass === "Premium") repoCabin = "premium_economy";
+        else if (cabinClass === "Business") repoCabin = "business";
+        else if (cabinClass === "First") repoCabin = "first";
+
+        const searchFilters: FlightSearchFilters = {
+          originCode: originAirport.code,
+          destinationCode: destAirport.code,
+          departureDate: departureIso,
+          returnDate: activeTab === "Round-trip" ? returnIso : undefined,
+          cabinClass: repoCabin,
+          passengers: totalPassengersCount,
+        };
+
+        const searchResults: FlightSearchResult[] = await travelRepository.searchFlights(searchFilters);
+        if (searchResults && searchResults.length > 0) {
+          results = searchResults.map((r) => {
+            const stops = r.stops_count ?? (r.is_direct ? 0 : 1);
+            const depTime = r.departure_time
+              ? r.departure_time.includes("T")
+                ? new Date(r.departure_time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                : r.departure_time
+              : "08:30 AM";
+            const arrTime = r.arrival_time
+              ? r.arrival_time.includes("T")
+                ? new Date(r.arrival_time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                : r.arrival_time
+              : "11:45 AM";
+
+            return {
+              id: r.id || `fl-${r.flight_number}-${Date.now()}`,
+              flight_number: r.flight_number || "FL-302",
+              departure_time: depTime,
+              arrival_time: arrTime,
+              flight_duration: r.duration_minutes || 180,
+              stops: stops,
+              aircraft_type: stops === 0 ? "Boeing 787-9 Dreamliner" : "Airbus A350-900",
+              cabin_class: cabinClass,
+              base_price: Number(r.base_price) || 4800,
+              currency: r.currency || "BDT",
+              total_seats: 250,
+              available_seats: r.seats_available || 18,
+              baggage_allowance:
+                cabinClass === "First"
+                  ? "40 kg check-in + 14 kg cabin"
+                  : cabinClass === "Business"
+                  ? "32 kg check-in + 10 kg cabin"
+                  : cabinClass === "Premium"
+                  ? "25 kg check-in + 8 kg cabin"
+                  : "20 kg check-in + 7 kg cabin",
+              amenities: ["In-flight meal", "Free Wi-Fi", "USB Power", "Seatback HD Screen"],
+              layover_info: stops === 0 ? "Nonstop direct flight (0 layover)" : "1 Stop · 1h 45m Layover",
+              cancellation_policy: "Free cancellation within 24 hours of booking. Standard airline refund policy applies.",
+              departure_airport: {
+                iata_code: r.departure_airport_code || originAirport.code,
+                name: originAirport.name,
+                city: r.departure_city || originAirport.city,
+                country: originAirport.country,
+              },
+              arrival_airport: {
+                iata_code: r.arrival_airport_code || destAirport.code,
+                name: destAirport.name,
+                city: r.arrival_city || destAirport.city,
+                country: destAirport.country,
+              },
+              airline: {
+                name: r.airline_name || "Partner Carrier",
+                iata_code: r.airline_code || "PA",
+                logo_url: r.airline_logo,
+              },
+              is_live_db: true,
+            };
+          });
+        }
       }
 
       setLiveFlights(results);
     } catch (err: any) {
-      console.warn("travelRepository.searchFlights failed, falling back to resilient catalog:", err);
-      const fallback = generateDynamicFlights(originAirport, destAirport, cabinClass as any);
-      setLiveFlights(fallback);
+      console.warn("Live flights search failed:", err);
+      setFetchError("ফ্লাইট তথ্য লোড করা যায়নি। অনুগ্রহ করে পুনরায় চেষ্টা করুন।");
+      setLiveFlights([]);
     } finally {
       setLoading(false);
       setIsSearching(false);

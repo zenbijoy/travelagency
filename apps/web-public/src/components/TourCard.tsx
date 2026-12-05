@@ -2,7 +2,9 @@ import React from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { Tour } from '../types';
-import { ClockIcon, UsersIcon, StarIcon, ArrowRightIcon } from './icons';
+import { ClockIcon, StarIcon } from './icons';
+import { DiscoveryActions } from './DiscoveryActions';
+import { tourToSavedItem } from '../lib/discovery';
 
 export function TourCard({ tour }: { tour: Tour }) {
   return (
@@ -28,10 +30,7 @@ export function TourCard({ tour }: { tour: Tour }) {
         <div>
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>{tour.destinationName}</span>
-            <span className="flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-300">
-              <UsersIcon className="h-3.5 w-3.5" />
-              {tour.groupSize}
-            </span>
+            <span>{tour.difficulty}</span>
           </div>
 
           <h3 className="mt-2 font-heading text-lg font-bold leading-snug text-navy-900 transition group-hover:text-gold-600 dark:text-white dark:group-hover:text-gold-400">
@@ -41,18 +40,21 @@ export function TourCard({ tour }: { tour: Tour }) {
         </div>
 
         <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800">
-          <div className="flex items-center gap-1 text-xs font-bold text-slate-700 dark:text-slate-200">
+          {tour.rating > 0 && tour.reviewCount > 0 && <div className="flex items-center gap-1 text-xs font-bold text-slate-700 dark:text-slate-200">
             <StarIcon className="h-4 w-4 text-gold-500" fill="#E5A93C" />
             <span>{tour.rating}</span>
             <span className="font-normal text-slate-400">({tour.reviewCount})</span>
-          </div>
+          </div>}
 
           <div className="text-right">
-            <div className="text-[11px] text-slate-400">All-Inclusive</div>
-            <div className="text-base font-extrabold text-navy-900 dark:text-gold-400">
-              ৳ {tour.startingPriceBDT.toLocaleString()}
-            </div>
+            <div className="text-[11px] text-slate-400">Published estimate</div>
+            {(tour.startingPriceValue || 0) > 0 && <div className="text-base font-extrabold text-navy-900 dark:text-gold-400">
+              {tour.priceCurrency || 'BDT'} {(tour.startingPriceValue || 0).toLocaleString()}
+            </div>}
           </div>
+        </div>
+        <div className="border-t border-slate-100 px-5 pb-4 pt-3 dark:border-slate-800">
+          <DiscoveryActions item={tourToSavedItem(tour)} compact />
         </div>
       </div>
     </div>

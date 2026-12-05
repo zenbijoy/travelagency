@@ -30,6 +30,9 @@ export interface GroupTrip {
   id: string;
   owner_id: string;
   title: string;
+  destination?: string;
+  target_budget_paisa?: number | bigint;
+  invite_code?: string;
   start_date: string;
   end_date: string;
   currency: string;
@@ -108,6 +111,8 @@ export const groupTripService = {
     title: string;
     startDate: string;
     endDate: string;
+    destination?: string;
+    targetBudgetBdt?: number;
     currency?: string;
   }): Promise<GroupTrip> {
     const { data: authData } = await supabase.auth.getUser();
@@ -116,11 +121,20 @@ export const groupTripService = {
       throw new Error("User must be authenticated to create a trip");
     }
 
+    const destination = params.destination?.trim() || "ভ্রমণ গন্তব্য";
+    const cleanSlug = destination.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+    const destCode = cleanSlug.length >= 3 ? cleanSlug.slice(0, 5) : "TRIP";
+    const inviteCode = `GRP-${destCode}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const targetPaisa = Math.round((params.targetBudgetBdt || 0) * 100);
+
     const { data: trip, error: tripError } = await supabase
       .from("group_trips")
       .insert({
         owner_id: userId,
         title: params.title,
+        destination,
+        target_budget_paisa: targetPaisa,
+        invite_code: inviteCode,
         start_date: params.startDate,
         end_date: params.endDate,
         currency: params.currency || "BDT",
@@ -130,6 +144,19 @@ export const groupTripService = {
 
     if (tripError || !trip) {
       throw new Error(tripError?.message || "Failed to create group trip");
+    }
+
+    // Initialize Shared Escrow Wallet
+    try {
+      await supabase.from("group_trip_wallets").insert({
+        trip_id: trip.id,
+        target_amount_paisa: targetPaisa,
+        balance_paisa: 0,
+        currency: params.currency || "BDT",
+        status: "active",
+      });
+    } catch (wErr) {
+      console.warn("Wallet initialization info:", wErr);
     }
 
     // Insert owner into group_members

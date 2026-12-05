@@ -9,11 +9,12 @@ import json
 import logging
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Dict, Optional, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.exceptions import AuthenticationError, BadRequestError, NotFoundError
+from app.core.exceptions import AuthenticationError, BadRequestError, NotFoundError, PermissionDeniedError
 from app.core.security import (
     verify_bkash_webhook_signature,
     verify_card_webhook_signature,
@@ -88,18 +89,28 @@ class PaymentService:
                 raise BadRequestError("Invalid or expired payment security nonce (potential replay attack)")
 
         booking: Optional[Booking] = None
+        authoritative_amount = float(request.amount)
+        authoritative_currency = request.currency
         if request.booking_id:
             booking = await booking_repo.get_booking_with_details(request.booking_id)
             if not booking:
                 raise NotFoundError("Booking", request.booking_id)
+            if booking.user_id != user_id:
+                raise PermissionDeniedError("You do not have permission to initiate payment for this booking")
+            if booking.status != BookingStatus.PENDING_PAYMENT.value:
+                raise BadRequestError(f"Booking cannot be paid in '{booking.status}' status")
+            authoritative_amount = float(
+                Decimal(str(booking.final_price)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            )
+            authoritative_currency = booking.currency or request.currency
 
         tx_id = f"TXN-{uuid.uuid4().hex[:12].upper()}"
         payment = Payment(
             user_id=user_id,
-            amount=request.amount,
-            original_amount=request.amount,
+            amount=authoritative_amount,
+            original_amount=authoritative_amount,
             fee=0.0,
-            currency=request.currency,
+            currency=authoritative_currency,
             method=request.method,
             phone=request.phone,
             email=request.email,

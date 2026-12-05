@@ -69,8 +69,12 @@ const routeTree = rootRoute.addChildren([
   settingsRoute,
 ]);
 
+const basePath =
+  (((import.meta as unknown as { env?: Record<string, string | undefined> }).env?.BASE_URL) || '/').replace(/\/+$/, '') || '/';
+
 export const router = createRouter({
   routeTree,
+  basepath: basePath,
   defaultPreload: 'intent',
 });
 

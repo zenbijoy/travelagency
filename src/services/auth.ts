@@ -1,4 +1,5 @@
 import { supabase } from "../utils/supabase";
+import { apiClient } from "./apiClient";
 
 export type EmailOtpType = "signup" | "invite" | "magiclink" | "recovery" | "email_change" | "email" | "sms_otp" | "sms";
 
@@ -56,11 +57,23 @@ export const authService = {
     return data;
   },
 
-  // Send a passwordless email or phone OTP for sign in
+  // Send a passwordless email or phone OTP for sign in (Grameenphone/Banglalink SMS & FCM)
   async sendOtp(identifier: string, shouldCreateUser: boolean = false) {
     const isPhone = /^\+?[0-9\s()-]+$/.test(identifier.trim());
     
     if (isPhone) {
+      try {
+        const res = await apiClient.post('/auth/otp/send', {
+          identifier: identifier.trim(),
+          channel: 'sms',
+        });
+        if (res && res.success) {
+          return { user: null, session: null, message: res.message };
+        }
+      } catch (backendErr) {
+        console.warn('Backend telecom SMS gateway fallback:', backendErr);
+      }
+
       const { data, error } = await supabase.auth.signInWithOtp({
         phone: identifier.trim(),
         options: { shouldCreateUser }
@@ -68,12 +81,10 @@ export const authService = {
       if (error) throw error;
       return data;
     } else {
-      // For email, use signInWithOtp without emailRedirectTo to get OTP codes
       const { data, error } = await supabase.auth.signInWithOtp({
         email: identifier.trim(),
         options: {
           shouldCreateUser,
-          // Don't set emailRedirectTo - this forces OTP code delivery
         },
       });
       if (error) throw error;
@@ -97,6 +108,21 @@ export const authService = {
   // Verify OTP codes for email or phone sign in
   async verifyOtp(identifier: string, token: string, type: EmailOtpType) {
     const isPhone = /^\+?[0-9\s()-]+$/.test(identifier.trim());
+    
+    if (isPhone) {
+      try {
+        const verifyRes = await apiClient.post('/auth/otp/verify', {
+          identifier: identifier.trim(),
+          token: token.trim(),
+        });
+        if (verifyRes && verifyRes.success) {
+          return { verified: true, message: verifyRes.message };
+        }
+      } catch (verifyErr) {
+        console.warn('Backend OTP verification fallback to Supabase:', verifyErr);
+      }
+    }
+
     const payload = isPhone
       ? { phone: identifier.trim() }
       : { email: identifier.trim() };

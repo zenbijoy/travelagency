@@ -3,10 +3,14 @@ Application Configuration & Parameterized Enterprise Settings.
 Uses Pydantic v2 Settings for type-safe environment configuration with zero hardcoded business logic.
 """
 
+from pathlib import Path
 from typing import List, Optional
 import warnings
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_DEFAULT_TOURISM_RESEARCH_DIR = _REPO_ROOT / "storage" / "tourism_research"
 
 
 class Settings(BaseSettings):
@@ -20,10 +24,11 @@ class Settings(BaseSettings):
     # Application Identity & Environment
     APP_NAME: str = "Shopno Jatra API"
     COMPANY_NAME: str = "Shopno Jatra (স্বপ্ন যাত্রা)"
+    SERVICE_ROLE: str = "api"
     ENVIRONMENT: str = "development"
     DEBUG: bool = False
     API_V1_PREFIX: str = "/api/v1"
-    SECRET_KEY: str = "production-quality-secret-key-shopno-jatra-travel-ecosystem"
+    SECRET_KEY: str = ""
     ALLOWED_ORIGINS: List[str] = [
         "http://localhost:3000",
         "http://localhost:8081",
@@ -61,10 +66,17 @@ class Settings(BaseSettings):
     SUPABASE_URL: str = "https://htkpmrfhoijznigwimwj.supabase.co"
     SUPABASE_ANON_KEY: str = ""
     SUPABASE_SERVICE_ROLE_KEY: str = ""
-    SUPABASE_JWT_SECRET: str = "super-secret-jwt-token-with-at-least-32-characters"
+    SUPABASE_JWT_SECRET: str = ""
     SUPABASE_JWT_ALGORITHM: str = "HS256"
     SUPABASE_JWKS_URL: Optional[str] = None
+    SUPABASE_JWT_ISSUER: Optional[str] = None
     SUPABASE_JWT_AUDIENCE: str = "authenticated"
+
+    @property
+    def expected_jwt_issuer(self) -> str:
+        if self.SUPABASE_JWT_ISSUER:
+            return self.SUPABASE_JWT_ISSUER.rstrip("/")
+        return f"{self.SUPABASE_URL.rstrip('/')}/auth/v1"
 
     # Redis Cache & Rate Limiting
     REDIS_URL: str = "redis://localhost:6379/0"
@@ -102,8 +114,9 @@ class Settings(BaseSettings):
     GEMINI_MODEL: str = "gemini-3.8-flash"
 
     # Ed25519 Ticket Cryptographic Signing (Offline-Capable E-Tickets)
-    TICKET_SIGNING_PRIVATE_KEY: Optional[str] = "d185746f92486759278795d65a9407683ee5f8b625eeb73d035c87cd94b7cd9c"
-    TICKET_SIGNING_PUBLIC_KEY: Optional[str] = "70b511e90e27ee772c128f9f22a8e5bfe0510b898718a5c955d0976c42d9c2b6"
+    # Must be provided explicitly via environment/secrets manager (no hardcoded key fallback).
+    TICKET_SIGNING_PRIVATE_KEY: Optional[str] = None
+    TICKET_SIGNING_PUBLIC_KEY: Optional[str] = None
 
     # Cloudflare R2 Storage (S3-Compatible)
     R2_ACCOUNT_ID: str = ""
@@ -143,21 +156,21 @@ class Settings(BaseSettings):
     BKASH_APP_SECRET: str = ""
     BKASH_USERNAME: str = ""
     BKASH_PASSWORD: str = ""
-    BKASH_WEBHOOK_SECRET: str = "bkash-secure-webhook-hmac-secret-key"
+    BKASH_WEBHOOK_SECRET: str = ""
     BKASH_BASE_URL: str = "https://tokenized.sandbox.bka.sh/v1.2.0-beta"
 
     NAGAD_MERCHANT_ID: str = ""
     NAGAD_PUBLIC_KEY: str = ""
     NAGAD_PRIVATE_KEY: str = ""
-    NAGAD_WEBHOOK_SECRET: str = "nagad-secure-webhook-hmac-secret-key"
+    NAGAD_WEBHOOK_SECRET: str = ""
 
     ROCKET_MERCHANT_ID: str = ""
-    ROCKET_WEBHOOK_SECRET: str = "rocket-secure-webhook-hmac-secret-key"
+    ROCKET_WEBHOOK_SECRET: str = ""
 
     STRIPE_SECRET_KEY: str = ""
-    STRIPE_WEBHOOK_SECRET: str = "whsec_mock_stripe_webhook_secret"
+    STRIPE_WEBHOOK_SECRET: str = ""
 
-    CARD_WEBHOOK_SECRET: str = "card-secure-webhook-hmac-secret-key"
+    CARD_WEBHOOK_SECRET: str = ""
 
     # Transactional Communications (SMTP & SMS)
     SMTP_HOST: str = "smtp.sendgrid.net"
@@ -170,6 +183,75 @@ class Settings(BaseSettings):
     SMS_GATEWAY_URL: str = "https://api.sms-provider.com/send"
     SMS_GATEWAY_API_KEY: str = ""
     SMS_SENDER_ID: str = "ShopnoJatra"
+
+    # Flight GDS Providers (Amadeus & Travelport)
+    AMADEUS_CLIENT_ID: str = ""
+    AMADEUS_CLIENT_SECRET: str = ""
+    AMADEUS_API_ENV: str = "test"  # test or production
+    AMADEUS_BASE_URL: str = "https://test.api.amadeus.com"
+    TRAVELPORT_TARGET_BRANCH: str = ""
+    TRAVELPORT_USERNAME: str = ""
+    TRAVELPORT_PASSWORD: str = ""
+
+    # Telecom Gateways (Grameenphone & Banglalink API)
+    GP_SMS_API_URL: str = "https://gpcmp.grameenphone.com/ecmapigw/webresources/ecmapigw.v2"
+    GP_SMS_USERNAME: str = ""
+    GP_SMS_PASSWORD: str = ""
+    GP_SMS_SENDER_ID: str = "8801700000000"
+
+    BANGLALINK_SMS_API_URL: str = "https://vas.banglalink.net/sendSMS"
+    BANGLALINK_SMS_USER: str = ""
+    BANGLALINK_SMS_PASSWORD: str = ""
+    BANGLALINK_SMS_SID: str = "ShopnoJatra"
+
+    # Push Notification Gateway (Firebase Cloud Messaging)
+    FIREBASE_PROJECT_ID: str = "swapnojatra-c04a0"
+    FIREBASE_SERVER_KEY: str = ""
+    FIREBASE_CREDENTIALS_JSON: str = ""
+
+    # Free Open-Source Microservices for Tour Recommendation Engine
+    QDRANT_URL: str = ""
+    QDRANT_COLLECTION: str = "shopno_tours_v1"
+    MEILISEARCH_URL: str = ""
+    MEILISEARCH_API_KEY: str = ""
+    MEILISEARCH_INDEX: str = "tours_catalog"
+    RECOMMENDER_MICROSERVICE_URL: str = ""
+    RECOMMENDER_TIMEOUT_SECONDS: float = 1.5
+    ENABLE_LIVE_ENRICHMENT: bool = True
+    OPEN_METEO_BASE_URL: str = "https://api.open-meteo.com/v1/forecast"
+    OPEN_METEO_MARINE_URL: str = "https://marine-api.open-meteo.com/v1/marine"
+    PHOTON_GEOCODER_URL: str = "https://photon.komoot.io/api/"
+    NAGER_HOLIDAY_URL: str = "https://date.nager.at/api/v3/PublicHolidays"
+
+    # Production Observability & Automatic SuperAdmin Crash Alerting (100% Free OSS)
+    ENABLE_AUTO_SUPERADMIN_ALERTS: bool = True
+    INCIDENT_ALERT_COOLDOWN_SECONDS: int = 300
+    SUPERADMIN_ALERT_EMAILS: List[str] = []
+    SUPERADMIN_WEBHOOK_URL: str = ""  # Free Discord/Slack/Telegram/Custom webhook
+    NTFY_TOPIC_URL: str = ""  # Free ntfy.sh or self-hosted ntfy push alert URL
+    ALERTMANAGER_WEBHOOK_SECRET: str = ""
+    UPTIME_KUMA_WEBHOOK_SECRET: str = ""
+    PROMETHEUS_URL: str = ""
+    GRAFANA_URL: str = ""
+    UPTIME_KUMA_URL: str = ""
+
+    # Bangladesh Tourism Image Intelligence System (Isolated Research DB & APIs)
+    RESEARCH_IMAGE_DATABASE_URL: str = (
+        f"sqlite+aiosqlite:///{(_DEFAULT_TOURISM_RESEARCH_DIR / 'tourism_images_research.db').as_posix()}"
+    )
+    TOURISM_RESEARCH_STORAGE_DIR: str = str(_DEFAULT_TOURISM_RESEARCH_DIR)
+    TOURISM_IMAGE_R2_PREFIX: str = "tourism-images"
+    TOURISM_IMAGE_MIN_WIDTH: int = 800
+    TOURISM_IMAGE_MIN_HEIGHT: int = 500
+    TOURISM_IMAGE_HIGH_RES_WIDTH: int = 1200
+    TOURISM_IMAGE_HIGH_RES_HEIGHT: int = 800
+    PEXELS_API_KEY: str = ""
+    PIXABAY_API_KEY: str = ""
+    UNSPLASH_ACCESS_KEY: str = ""
+    FLICKR_API_KEY: str = ""
+    OPENVERSE_CLIENT_ID: str = ""
+    OPENVERSE_CLIENT_SECRET: str = ""
+    WIKIMEDIA_USER_AGENT: str = "ShopnoJatraTourismImageIntel/1.0 (https://shopnojatra.com; tech@shopnojatra.com)"
 
     @field_validator("DATABASE_URL", mode="before")
     @classmethod
@@ -199,6 +281,24 @@ class Settings(BaseSettings):
             return v
         raise ValueError(v)
 
+    @staticmethod
+    def _is_placeholder(value: Optional[str]) -> bool:
+        if not value:
+            return False
+        lower = value.strip().lower()
+        return lower.startswith(("change_me", "your-", "<your-", "placeholder"))
+
+    def __repr__(self) -> str:
+        return (
+            f"Settings(APP_NAME={self.APP_NAME!r}, "
+            f"ENVIRONMENT={self.ENVIRONMENT!r}, "
+            f"DEBUG={self.DEBUG!r}, "
+            "secrets='***REDACTED***')"
+        )
+
+    def __str__(self) -> str:
+        return self.__repr__()
+
     @model_validator(mode="after")
     def validate_production_security(self) -> "Settings":
         """
@@ -218,18 +318,48 @@ class Settings(BaseSettings):
             "whsec_mock_stripe_webhook_secret",
             "card-secure-webhook-hmac-secret-key",
             "d185746f92486759278795d65a9407683ee5f8b625eeb73d035c87cd94b7cd9c",
+            "70b511e90e27ee772c128f9f22a8e5bfe0510b898718a5c955d0976c42d9c2b6",
+        }
+        insecure_database_urls = {
+            "postgresql+asyncpg://postgres:postgres@localhost:5432/postgres",
+            "postgresql://postgres:postgres@localhost:5432/postgres",
         }
 
-        if is_production:
+        if is_production and self.SERVICE_ROLE == "api":
             violations = []
 
-            if not self.SECRET_KEY or self.SECRET_KEY in insecure_secrets or len(self.SECRET_KEY) < 32:
+            db_url = (self.DATABASE_URL or "").strip()
+            if (
+                not db_url
+                or db_url in insecure_database_urls
+                or "postgres:postgres@localhost" in db_url
+                or "CHANGE_ME" in db_url
+            ):
+                violations.append("DATABASE_URL must be configured with non-default production database credentials.")
+
+            if (
+                not self.SECRET_KEY
+                or self.SECRET_KEY in insecure_secrets
+                or self._is_placeholder(self.SECRET_KEY)
+                or len(self.SECRET_KEY) < 32
+            ):
                 violations.append("SECRET_KEY must be a unique, cryptographically strong key of at least 32 characters in production.")
 
-            if not self.SUPABASE_JWT_SECRET or self.SUPABASE_JWT_SECRET in insecure_secrets or len(self.SUPABASE_JWT_SECRET) < 32:
+            if (
+                not self.SUPABASE_JWT_SECRET
+                or self.SUPABASE_JWT_SECRET in insecure_secrets
+                or self._is_placeholder(self.SUPABASE_JWT_SECRET)
+                or len(self.SUPABASE_JWT_SECRET) < 32
+            ):
                 violations.append("SUPABASE_JWT_SECRET must not use predictable default values in production.")
 
-            if not self.TICKET_SIGNING_PRIVATE_KEY or self.TICKET_SIGNING_PRIVATE_KEY in insecure_secrets or len(self.TICKET_SIGNING_PRIVATE_KEY.strip()) < 32:
+            signing_key = (self.TICKET_SIGNING_PRIVATE_KEY or "").strip()
+            if (
+                not signing_key
+                or signing_key in insecure_secrets
+                or self._is_placeholder(signing_key)
+                or len(signing_key) < 32
+            ):
                 violations.append("TICKET_SIGNING_PRIVATE_KEY must be configured with a unique, cryptographically secure Ed25519 private key in production.")
 
             webhook_secrets = [
@@ -242,7 +372,11 @@ class Settings(BaseSettings):
             configured_webhook_secrets = []
             for name, secret in webhook_secrets:
                 normalized_secret = (secret or "").strip()
-                if len(normalized_secret) < 32 or normalized_secret in insecure_secrets:
+                if (
+                    len(normalized_secret) < 32
+                    or normalized_secret in insecure_secrets
+                    or self._is_placeholder(normalized_secret)
+                ):
                     violations.append(
                         f"{name} must be a private HMAC secret of at least 32 characters in production."
                     )
@@ -264,12 +398,19 @@ class Settings(BaseSettings):
                 msg = "\n".join(f"  - {v}" for v in violations)
                 raise ValueError(
                     f"\n[SECURITY FAULT] Server refused to start due to insecure configuration:\n{msg}\n"
-                    "Please configure real secrets in your environment or production .env file."
+                    "Please configure real secrets in your environment or secrets manager."
                 )
         elif self.ENVIRONMENT.lower() != "testing":
-            if self.SECRET_KEY in insecure_secrets or self.SUPABASE_JWT_SECRET in insecure_secrets:
+            if (
+                not self.SECRET_KEY
+                or not self.SUPABASE_JWT_SECRET
+                or not self.TICKET_SIGNING_PRIVATE_KEY
+                or self.SECRET_KEY in insecure_secrets
+                or self.SUPABASE_JWT_SECRET in insecure_secrets
+                or self.TICKET_SIGNING_PRIVATE_KEY in insecure_secrets
+            ):
                 warnings.warn(
-                    "SECURITY NOTICE: Backend running in development mode with known default secrets. "
+                    "SECURITY NOTICE: Backend running in development mode without full explicit secrets. "
                     "Ensure production environment variables are provided before deploying.",
                     UserWarning,
                     stacklevel=2,

@@ -13,7 +13,7 @@ from app.models.user import (
 )
 from app.models.hotel import Hotel, HotelReview, HotelRoom, HotelRoomAvailability
 from app.models.flight import Airline, Airport, Flight, FlightSeat
-from app.models.booking import Booking, BookingEvent, BookingItem, BookingPassenger, BookingPayment
+from app.models.booking import Booking, BookingEvent, BookingItem, BookingPassenger, BookingPayment, BookingQuote
 from app.models.tenant import (
     Cell,
     Organization,
@@ -31,6 +31,7 @@ from app.models.payment import (
 from app.models.loyalty import LoyaltyAccount, LoyaltyPointsTransaction
 from app.models.agency import AgencyBankAccount, AgencyCommission
 from app.models.ai import AiConversation, AiMessage, TripPlan
+from app.models.discovery import Destination, DiscoverySearchHistory, DiscoveryWishlistItem
 from app.models.price_alert import PriceAlert, PriceSnapshot
 from app.models.ledger import LedgerAccount, LedgerEntry, PayoutBatch, Payout
 from app.models.kyc import KYCSubmission, KYCDocument, KYCCheck, KYCAuditLog
@@ -56,6 +57,7 @@ from app.models.notification import (
     NotificationRule,
     NotificationTemplate,
     NotificationUserPreference,
+    ScheduledNotification,
 )
 from app.models.personalization import (
     ContextualTravelCondition,
@@ -70,6 +72,14 @@ from app.models.personalization import (
     UserPersonalizationProfile,
     UserProfileChangeLog,
     UserProfileDimension,
+)
+from app.models.group_trip import (
+    GroupTrip,
+    GroupMember,
+    GroupTripWallet,
+    GroupWalletTransaction,
+    GroupTripBooking,
+    TripExpense,
 )
 from app.models.ride import (
     DeliveryJob,
@@ -90,6 +100,15 @@ from app.models.hotel_pms import (
     HotelRateRule,
     HotelRoomUnit,
 )
+from app.models.hotel_channel_manager import (
+    HotelOtaConnection,
+    HotelChannelMapping,
+    HotelDoubleBookingLock,
+    HotelAiPricingRule,
+    HotelDynamicPricingLog,
+    HotelIcalFeed,
+    HotelHolidayEvent,
+)
 from app.models.local_commerce import (
     MarketplaceBargainOffer,
     MarketplaceGiCertificate,
@@ -98,6 +117,30 @@ from app.models.local_commerce import (
     MarketplaceProduct,
     MarketplaceProductReview,
     MarketplaceSeller,
+)
+from app.models.subscription_plan import (
+    SubscriptionPlan,
+    SubscriptionPlanVersion,
+)
+from app.models.tenant_subscription import (
+    SubscriptionAuditLog,
+    TenantEntitlementOverride,
+    TenantSubscription,
+    UsageMeterEvent,
+)
+from app.models.flight_gds import FlightGdsBooking
+from app.models.admin_ops import (
+    AdminAuditLog,
+    HotelPayoutRequest,
+    RefundRequestRecord,
+    SystemIncident,
+)
+from app.models.transit import (
+    RailwayStation,
+    RailwayTrain,
+    IntercityTransit,
+    OtpVerification,
+    SmsDispatchLog,
 )
 
 __all__ = [
@@ -122,6 +165,7 @@ __all__ = [
     "BookingItem",
     "BookingPassenger",
     "BookingPayment",
+    "BookingQuote",
     "Payment",
     "PaymentTransaction",
     "PaymentSecurityNonce",
@@ -169,6 +213,7 @@ __all__ = [
     "NotificationAnalytics",
     "NotificationDLQ",
     "Notification",
+    "ScheduledNotification",
     "UserPersonalizationProfile",
     "UserProfileDimension",
     "UserProfileChangeLog",
@@ -196,6 +241,13 @@ __all__ = [
     "HotelFolioItem",
     "HotelRateRule",
     "HotelGuestKey",
+    "HotelOtaConnection",
+    "HotelChannelMapping",
+    "HotelDoubleBookingLock",
+    "HotelAiPricingRule",
+    "HotelDynamicPricingLog",
+    "HotelIcalFeed",
+    "HotelHolidayEvent",
     "MarketplaceSeller",
     "MarketplaceGiCertificate",
     "MarketplaceProduct",
@@ -203,4 +255,25 @@ __all__ = [
     "MarketplaceBargainOffer",
     "MarketplaceOrderItem",
     "MarketplaceProductReview",
+    "SubscriptionPlan",
+    "SubscriptionPlanVersion",
+    "GroupTrip",
+    "GroupMember",
+    "GroupTripWallet",
+    "GroupWalletTransaction",
+    "GroupTripBooking",
+    "TripExpense",
+    "FlightGdsBooking",
+    "RailwayStation",
+    "RailwayTrain",
+    "IntercityTransit",
+    "OtpVerification",
+    "SmsDispatchLog",
+    "Destination",
+    "DiscoveryWishlistItem",
+    "DiscoverySearchHistory",
+    "AdminAuditLog",
+    "RefundRequestRecord",
+    "HotelPayoutRequest",
+    "SystemIncident",
 ]

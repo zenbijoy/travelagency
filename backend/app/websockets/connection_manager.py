@@ -65,11 +65,12 @@ class DistributedConnectionManager:
                 logger.warning(f"Redis Pub/Sub publish failed for channel '{channel}': {exc}")
 
     async def _broadcast_local(self, channel: str, payload_bytes: bytes) -> None:
-        """Send message to all local WebSockets on channel."""
+        """Send message to all local WebSockets on channel as UTF-8 text."""
+        text_payload = payload_bytes.decode("utf-8") if isinstance(payload_bytes, bytes) else str(payload_bytes)
         dead_sockets = set()
         for ws in list(self._active_connections.get(channel, set())):
             try:
-                await ws.send_bytes(payload_bytes)
+                await ws.send_text(text_payload)
             except Exception as ws_err:
                 logger.debug(f"Dead WebSocket detected in channel '{channel}': {ws_err}")
                 dead_sockets.add(ws)

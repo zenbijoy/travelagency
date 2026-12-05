@@ -197,6 +197,15 @@ class NotificationPreferenceSummary(BaseModel):
     quiet_hours_end: str = "07:00"
     timezone: str = "Asia/Dhaka"
     frequency_cap_marketing_per_day: int = Field(3, ge=0, le=50)
+    auto_trip_reminders: bool = True
+    auto_checkin_reminders: bool = True
+    auto_price_drop_alerts: bool = True
+    auto_abandoned_search: bool = True
+    auto_weather_alerts: bool = True
+    auto_digest_enabled: bool = True
+    auto_reminder_offsets_minutes: List[int] = Field(
+        default_factory=lambda: [10080, 4320, 1440, 120]
+    )
 
 
 class PreferenceResponse(BaseModel):
@@ -259,6 +268,13 @@ class PreferenceUpdateRequest(BaseModel):
     quiet_hours_end: Optional[str] = Field(None, pattern=r"^\d{2}:\d{2}$")
     timezone: Optional[str] = Field(None, max_length=50)
     frequency_cap_marketing_per_day: Optional[int] = Field(None, ge=0, le=50)
+    auto_trip_reminders: Optional[bool] = None
+    auto_checkin_reminders: Optional[bool] = None
+    auto_price_drop_alerts: Optional[bool] = None
+    auto_abandoned_search: Optional[bool] = None
+    auto_weather_alerts: Optional[bool] = None
+    auto_digest_enabled: Optional[bool] = None
+    auto_reminder_offsets_minutes: Optional[List[int]] = Field(None, max_length=8)
     extra_preferences: Optional[Dict[str, Any]] = None
 
     @field_validator("extra_preferences")
@@ -431,6 +447,8 @@ class InboxNotificationItem(BaseModel):
     has_explanation: bool = False
     data: Dict[str, Any] = Field(default_factory=dict)
     expires_at: Optional[datetime] = None
+    archived_at: Optional[datetime] = None
+    snoozed_until: Optional[datetime] = None
     created_at: datetime
 
 
@@ -455,6 +473,237 @@ class InboxReadResponse(BaseModel):
 class InboxReadAllResponse(BaseModel):
     success: bool = True
     marked_count: int = 0
+
+
+class InboxArchiveResponse(BaseModel):
+    success: bool = True
+    notification_id: uuid.UUID
+    archived: bool = True
+    archived_at: Optional[datetime] = None
+
+
+class InboxDeleteResponse(BaseModel):
+    success: bool = True
+    notification_id: uuid.UUID
+    deleted: bool = True
+
+
+class NotificationSnoozeRequest(BaseModel):
+    snooze_minutes: Optional[int] = Field(None, ge=1, le=43200)
+    snooze_until: Optional[datetime] = None
+
+    @model_validator(mode="after")
+    def validate_snooze_target(self) -> "NotificationSnoozeRequest":
+        if self.snooze_minutes is None and self.snooze_until is None:
+            self.snooze_minutes = 60
+        return self
+
+
+class NotificationSnoozeResponse(BaseModel):
+    success: bool = True
+    notification_id: uuid.UUID
+    snoozed_until: datetime
+    outbox_id: Optional[uuid.UUID] = None
+    message: str
+
+
+class NotificationSummaryResponse(BaseModel):
+    unread_count: int = 0
+    total_count: int = 0
+    archived_count: int = 0
+    snoozed_count: int = 0
+    unread_by_category: Dict[str, int] = Field(default_factory=dict)
+    active_scheduled_count: int = 0
+    due_soon_scheduled_count: int = 0
+    quiet_hours_enabled: bool = False
+    quiet_hours_active: bool = False
+    timezone: str = "Asia/Dhaka"
+    auto_notifications_enabled_count: int = 0
+
+
+class TestNotificationRequest(BaseModel):
+    title: Optional[str] = Field(None, max_length=200)
+    message: Optional[str] = Field(None, max_length=1000)
+    channels: List[Literal["in_app", "push", "email", "sms"]] = Field(
+        default_factory=lambda: ["in_app", "push"]
+    )
+    bypass_quiet_hours: bool = True
+
+
+class TestNotificationResponse(BaseModel):
+    success: bool = True
+    outbox_id: uuid.UUID
+    event_id: uuid.UUID
+    dispatched_channels: List[str] = Field(default_factory=list)
+    notification_id: Optional[uuid.UUID] = None
+    message: str
+
+
+ScheduledScheduleType = Literal["once", "daily", "weekly", "monthly", "custom_interval"]
+ScheduledReminderType = Literal[
+    "custom",
+    "trip_departure",
+    "hotel_checkin",
+    "hotel_checkout",
+    "packing",
+    "document_expiry",
+    "payment_due",
+    "flight_checkin",
+    "price_check",
+]
+ScheduledStatus = Literal["active", "paused", "completed", "cancelled"]
+
+
+class ScheduledNotificationCreateRequest(BaseModel):
+    title: str = Field(..., min_length=2, max_length=200)
+    message: str = Field(..., min_length=2, max_length=2000)
+    reminder_type: ScheduledReminderType = "custom"
+    category: Literal[
+        "booking",
+        "flight_alerts",
+        "price_alerts",
+        "marketing",
+        "community",
+        "security",
+        "system",
+    ] = "booking"
+    schedule_type: ScheduledScheduleType = "once"
+    scheduled_for: datetime
+    timezone: str = Field("Asia/Dhaka", max_length=50)
+    interval_minutes: Optional[int] = Field(None, ge=5, le=525600)
+    days_of_week: List[int] = Field(default_factory=list, max_length=7)
+    channels: List[Literal["in_app", "push", "email", "sms"]] = Field(
+        default_factory=lambda: ["in_app", "push"],
+        min_length=1,
+    )
+    priority: int = Field(7, ge=1, le=10)
+    bypass_quiet_hours: bool = False
+    booking_id: Optional[uuid.UUID] = None
+    offset_minutes: Optional[int] = Field(None, ge=5, le=43200)
+    deep_link: Optional[str] = Field(None, max_length=255)
+    max_occurrences: Optional[int] = Field(None, ge=1, le=1000)
+    expires_at: Optional[datetime] = None
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("days_of_week")
+    @classmethod
+    def validate_days_of_week(cls, v: List[int]) -> List[int]:
+        cleaned: List[int] = []
+        for d in v:
+            if d < 0 or d > 6:
+                raise ValueError("days_of_week entries must be integers from 0 (Mon) to 6 (Sun).")
+            if d not in cleaned:
+                cleaned.append(d)
+        return cleaned
+
+    @field_validator("metadata")
+    @classmethod
+    def validate_scheduled_metadata_safe(cls, v: Dict[str, Any]) -> Dict[str, Any]:
+        _assert_no_sensitive_keys(v)
+        return v
+
+    @model_validator(mode="after")
+    def validate_schedule_fields(self) -> "ScheduledNotificationCreateRequest":
+        if self.schedule_type == "custom_interval" and not self.interval_minutes:
+            raise ValueError("interval_minutes is required when schedule_type is 'custom_interval'.")
+        return self
+
+
+class ScheduledNotificationUpdateRequest(BaseModel):
+    title: Optional[str] = Field(None, min_length=2, max_length=200)
+    message: Optional[str] = Field(None, min_length=2, max_length=2000)
+    reminder_type: Optional[ScheduledReminderType] = None
+    category: Optional[
+        Literal[
+            "booking",
+            "flight_alerts",
+            "price_alerts",
+            "marketing",
+            "community",
+            "security",
+            "system",
+        ]
+    ] = None
+    schedule_type: Optional[ScheduledScheduleType] = None
+    scheduled_for: Optional[datetime] = None
+    timezone: Optional[str] = Field(None, max_length=50)
+    interval_minutes: Optional[int] = Field(None, ge=5, le=525600)
+    days_of_week: Optional[List[int]] = Field(None, max_length=7)
+    channels: Optional[List[Literal["in_app", "push", "email", "sms"]]] = Field(None, min_length=1)
+    priority: Optional[int] = Field(None, ge=1, le=10)
+    bypass_quiet_hours: Optional[bool] = None
+    deep_link: Optional[str] = Field(None, max_length=255)
+    max_occurrences: Optional[int] = Field(None, ge=1, le=1000)
+    expires_at: Optional[datetime] = None
+
+
+class ScheduledNotificationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    user_id: uuid.UUID
+    title: str
+    message: str
+    reminder_type: str
+    category: str
+    schedule_type: str
+    scheduled_for: datetime
+    next_run_at: Optional[datetime] = None
+    last_run_at: Optional[datetime] = None
+    timezone: str
+    interval_minutes: Optional[int] = None
+    days_of_week: List[int] = Field(default_factory=list)
+    channels: List[str] = Field(default_factory=lambda: ["in_app", "push"])
+    priority: int
+    bypass_quiet_hours: bool
+    booking_id: Optional[uuid.UUID] = None
+    offset_minutes: Optional[int] = None
+    deep_link: Optional[str] = None
+    data: Dict[str, Any] = Field(default_factory=dict)
+    status: str
+    trigger_count: int
+    max_occurrences: Optional[int] = None
+    expires_at: Optional[datetime] = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ScheduledNotificationListResponse(BaseModel):
+    items: List[ScheduledNotificationResponse] = Field(default_factory=list)
+    total: int = 0
+    active_count: int = 0
+    paused_count: int = 0
+    completed_count: int = 0
+
+
+class BookingReminderPresetRequest(BaseModel):
+    offsets_minutes: List[int] = Field(
+        default_factory=lambda: [1440, 120],
+        min_length=1,
+        max_length=6,
+    )
+    channels: List[Literal["in_app", "push", "email", "sms"]] = Field(
+        default_factory=lambda: ["in_app", "push"],
+        min_length=1,
+    )
+    bypass_quiet_hours: bool = False
+
+
+class BookingReminderPresetResponse(BaseModel):
+    success: bool = True
+    booking_id: uuid.UUID
+    created_count: int = 0
+    skipped_past_count: int = 0
+    items: List[ScheduledNotificationResponse] = Field(default_factory=list)
+    message: str
+
+
+class SyncAutomaticRemindersResponse(BaseModel):
+    success: bool = True
+    bookings_scanned: int = 0
+    created_count: int = 0
+    outbox_staged_count: int = 0
+    message: str
 
 
 class InboxInteractionRequest(BaseModel):

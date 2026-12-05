@@ -1340,6 +1340,169 @@ class HotelPMSService:
             critical_maintenance_tickets=critical_maint,
         )
 
+    async def list_reservations(
+        self,
+        hotel_id: uuid.UUID,
+        current_user: CurrentUser,
+        status_filter: Optional[str] = None,
+        search: Optional[str] = None,
+        limit: int = 50,
+    ) -> List[Any]:
+        """List hotel-scoped reservations with guest & room summary."""
+        from app.models.booking import BookingItem
+        from app.models.user import UserProfile
+        from app.schemas.hotel_pms import HotelReservationItem
+
+        await self.verify_hotel_staff_access(hotel_id, current_user)
+
+        room_ids = (
+            await self.db.execute(select(HotelRoom.id).where(HotelRoom.hotel_id == hotel_id))
+        ).scalars().all()
+        if not room_ids:
+            return []
+
+        booking_ids_stmt = (
+            select(BookingItem.booking_id)
+            .where(BookingItem.product_id.in_(room_ids))
+            .distinct()
+        )
+        stmt = (
+            select(Booking)
+            .options(selectinload(Booking.items), selectinload(Booking.passengers))
+            .where(Booking.id.in_(booking_ids_stmt))
+            .order_by(Booking.created_at.desc())
+            .limit(limit)
+        )
+        if status_filter:
+            stmt = stmt.where(Booking.status == status_filter)
+        if search:
+            term = f"%{search.strip()}%"
+            stmt = stmt.where(Booking.booking_reference.ilike(term))
+
+        bookings = (await self.db.execute(stmt)).scalars().all()
+        user_ids = list({b.user_id for b in bookings if b.user_id})
+        profiles_map: Dict[uuid.UUID, UserProfile] = {}
+        if user_ids:
+            profiles = (
+                await self.db.execute(select(UserProfile).where(UserProfile.id.in_(user_ids)))
+            ).scalars().all()
+            profiles_map = {p.id: p for p in profiles}
+
+        results: List[HotelReservationItem] = []
+        for b in bookings:
+            prof = profiles_map.get(b.user_id)
+            pax = b.passengers[0] if b.passengers else None
+            guest_name = (
+                f"{pax.first_name} {pax.last_name}".strip()
+                if pax
+                else (prof.full_name if prof and prof.full_name else "Guest")
+            )
+            results.append(
+                HotelReservationItem(
+                    booking_id=b.id,
+                    booking_reference=b.booking_reference,
+                    status=b.status,
+                    guest_user_id=b.user_id,
+                    guest_name=guest_name,
+                    guest_email=(pax.email if pax and pax.email else (prof.email if prof else None)),
+                    guest_phone=(pax.phone if pax and pax.phone else (prof.phone if prof else None)),
+                    room_type_names=[item.product_name for item in b.items if item.product_name],
+                    start_date=b.start_date,
+                    end_date=b.end_date,
+                    number_of_guests=b.number_of_guests or 1,
+                    final_price=Decimal(str(b.final_price or 0)),
+                    currency="BDT",
+                    created_at=b.created_at,
+                )
+            )
+        return results
+
+    async def list_guests(
+        self,
+        hotel_id: uuid.UUID,
+        current_user: CurrentUser,
+        search: Optional[str] = None,
+        limit: int = 50,
+    ) -> List[Any]:
+        """List aggregated guest directory for a hotel from reservations and folios."""
+        from app.schemas.hotel_pms import HotelGuestDirectoryItem
+
+        reservations = await self.list_reservations(hotel_id, current_user, limit=200)
+        folios = (
+            await self.db.execute(select(HotelFolio).where(HotelFolio.hotel_id == hotel_id))
+        ).scalars().all()
+        verified_guests = {f.guest_user_id for f in folios if f.guest_nid_or_passport_verified}
+
+        agg: Dict[uuid.UUID, HotelGuestDirectoryItem] = {}
+        for r in reservations:
+            entry = agg.get(r.guest_user_id)
+            if not entry:
+                entry = HotelGuestDirectoryItem(
+                    guest_user_id=r.guest_user_id,
+                    guest_name=r.guest_name,
+                    guest_email=r.guest_email,
+                    guest_phone=r.guest_phone,
+                    total_bookings=0,
+                    total_spend_bdt=Decimal("0.00"),
+                    last_stay_date=r.start_date,
+                    nid_or_passport_verified=r.guest_user_id in verified_guests,
+                )
+                agg[r.guest_user_id] = entry
+            entry.total_bookings += 1
+            entry.total_spend_bdt += r.final_price
+            if r.start_date and (entry.last_stay_date is None or r.start_date > entry.last_stay_date):
+                entry.last_stay_date = r.start_date
+
+        items = list(agg.values())
+        if search:
+            q = search.strip().lower()
+            items = [
+                g for g in items
+                if q in g.guest_name.lower()
+                or (g.guest_email and q in g.guest_email.lower())
+                or (g.guest_phone and q in g.guest_phone.lower())
+            ]
+        return items[:limit]
+
+    async def list_staff(
+        self,
+        hotel_id: uuid.UUID,
+        current_user: CurrentUser,
+    ) -> List[Any]:
+        """List hotel staff directory scoped to a hotel."""
+        from app.models.user import UserProfile
+        from app.schemas.hotel_pms import HotelStaffMemberItem
+
+        await self.verify_hotel_staff_access(hotel_id, current_user)
+        staff_rows = (
+            await self.db.execute(
+                select(HotelStaff)
+                .where(HotelStaff.hotel_id == hotel_id)
+                .order_by(HotelStaff.created_at.desc())
+            )
+        ).scalars().all()
+        user_ids = [s.user_id for s in staff_rows]
+        profiles_map: Dict[uuid.UUID, UserProfile] = {}
+        if user_ids:
+            profiles = (
+                await self.db.execute(select(UserProfile).where(UserProfile.id.in_(user_ids)))
+            ).scalars().all()
+            profiles_map = {p.id: p for p in profiles}
+
+        return [
+            HotelStaffMemberItem(
+                id=s.id,
+                hotel_id=s.hotel_id,
+                user_id=s.user_id,
+                full_name=profiles_map[s.user_id].full_name if s.user_id in profiles_map else None,
+                email=profiles_map[s.user_id].email if s.user_id in profiles_map else None,
+                role=s.role,
+                status=s.status,
+                created_at=s.created_at,
+            )
+            for s in staff_rows
+        ]
+
 
 HotelPmsService = HotelPMSService
 

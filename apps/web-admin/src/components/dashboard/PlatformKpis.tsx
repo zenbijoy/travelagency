@@ -18,6 +18,11 @@ export const PlatformKpis: React.FC<PlatformKpisProps> = ({
     ? `৳${(metrics.gmvBDT / 1000000).toFixed(2)}M`
     : `$${(metrics.gmvUSD / 1000).toFixed(1)}k`;
 
+  const fulfillmentRate =
+    metrics.totalBookings > 0
+      ? Math.round((metrics.completedBookings / metrics.totalBookings) * 1000) / 10
+      : 0;
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
@@ -41,28 +46,28 @@ export const PlatformKpis: React.FC<PlatformKpisProps> = ({
           value={gmvDisplay}
           icon={<DollarSign className="w-5 h-5" />}
           highlightColor="emerald"
-          trend={{ value: 14.8, isPositive: true, period: 'vs previous 30d' }}
+          trend={{ value: metrics.grossMarginPercentage, isPositive: true, period: 'gross platform margin' }}
         />
         <StatCard
           title="Active Agencies"
           value={metrics.activeAgencies}
           icon={<Building2 className="w-5 h-5" />}
           highlightColor="blue"
-          trend={{ value: 8.2, isPositive: true, period: '5 pending KYC' }}
+          trend={{ value: metrics.pendingKycCount, isPositive: true, period: `${metrics.pendingKycCount} pending KYC` }}
         />
         <StatCard
           title="Verified Hotels"
           value={metrics.activeHotels}
           icon={<Hotel className="w-5 h-5" />}
           highlightColor="purple"
-          trend={{ value: 5.4, isPositive: true, period: '112 properties active' }}
+          trend={{ value: metrics.activeHotels, isPositive: true, period: `${metrics.activeHotels} active properties` }}
         />
         <StatCard
           title="Total Bookings"
           value={metrics.totalBookings.toLocaleString()}
           icon={<CalendarCheck className="w-5 h-5" />}
           highlightColor="amber"
-          trend={{ value: 12.1, isPositive: true, period: '93.5% fulfillment rate' }}
+          trend={{ value: fulfillmentRate, isPositive: true, period: `${fulfillmentRate}% fulfillment rate` }}
         />
       </div>
     </div>

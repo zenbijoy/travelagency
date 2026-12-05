@@ -538,3 +538,44 @@ class HotelPmsAnalyticsResponse(BaseModel):
     housekeeping_pending_count: int
     open_maintenance_tickets: int
     critical_maintenance_tickets: int
+
+
+class HotelReservationItem(BaseModel):
+    booking_id: uuid.UUID
+    booking_reference: str
+    status: str
+    guest_user_id: uuid.UUID
+    guest_name: str
+    guest_email: Optional[str] = None
+    guest_phone: Optional[str] = None
+    room_type_names: List[str] = Field(default_factory=list)
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+    number_of_guests: int = 1
+    final_price: Decimal = Decimal("0.00")
+    currency: str = "BDT"
+    created_at: datetime
+
+
+class HotelGuestDirectoryItem(BaseModel):
+    guest_user_id: uuid.UUID
+    guest_name: str
+    guest_email: Optional[str] = None
+    guest_phone: Optional[str] = None
+    total_bookings: int = 0
+    total_spend_bdt: Decimal = Decimal("0.00")
+    last_stay_date: Optional[date] = None
+    nid_or_passport_verified: bool = False
+
+
+class HotelStaffMemberItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    hotel_id: uuid.UUID
+    user_id: uuid.UUID
+    full_name: Optional[str] = None
+    email: Optional[str] = None
+    role: str
+    status: str
+    created_at: datetime

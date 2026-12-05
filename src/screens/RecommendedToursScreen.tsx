@@ -13,6 +13,7 @@ import {
   Share,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -27,6 +28,10 @@ import { travelRepository } from "../repositories";
 import { useBookingStore } from "../store/bookingStore";
 import { EmptyStateView, ErrorStateCard, ListSkeleton } from "../components/common";
 import { WeatherWidget } from "../components/weather/WeatherWidget";
+import {
+  recommendationEngine,
+  type ScoredRecommendation,
+} from "../services/ml/recommendationEngine";
 
 import { useResponsive } from "../hooks/useResponsive";
 const TRIP_BLUE = "#E5A93C"; // Luxury Gold Design Token
@@ -86,6 +91,9 @@ export interface TourItem {
   not_included: string[];
   itinerary: TourItineraryDay[];
   guide: TourGuide;
+  aiScore?: number;
+  aiReasons?: string[];
+  weatherAdvisory?: string | null;
 }
 
 export interface GroupTierPricingResult {
@@ -888,6 +896,9 @@ export function RecommendedToursScreen() {
   const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = useResponsive();
   const insets = useSafeAreaInsets();
   const [activeFilter, setActiveFilter] = useState("All");
+  const [aiQuery, setAiQuery] = useState("");
+  const [aiEngineVersion, setAiEngineVersion] = useState<string>("4.0.0-multi-stage-hybrid");
+  const [aiRankingLoading, setAiRankingLoading] = useState(false);
   const [tours, setTours] = useState<TourItem[]>([]);
   const [guides, setGuides] = useState<TourGuide[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1041,7 +1052,8 @@ export function RecommendedToursScreen() {
           };
         });
 
-        setTours(mappedTours);
+        const rankedTours = await applyAiRecommendationRanking(mappedTours, aiQuery);
+        setTours(rankedTours);
       } else {
         setTours([]);
       }
@@ -1053,6 +1065,62 @@ export function RecommendedToursScreen() {
       setLoading(false);
       setRefreshing(false);
     }
+  };
+
+  const applyAiRecommendationRanking = async (
+    baseTours: TourItem[],
+    queryText: string
+  ): Promise<TourItem[]> => {
+    try {
+      setAiRankingLoading(true);
+      const mlRes = await recommendationEngine.getSmartTourRecommendations({
+        natural_query: queryText.trim() || undefined,
+        limit: 20,
+        enable_weather_enrichment: true,
+        enable_diversity: true,
+      });
+      if (mlRes?.engine_version) {
+        setAiEngineVersion(mlRes.engine_version);
+      }
+      const recs: ScoredRecommendation[] = mlRes?.recommendations || [];
+      if (recs.length === 0) return baseTours;
+
+      const enriched = baseTours.map((tour) => {
+        const cityKey = tour.destination_city.toLowerCase().replace(/['\s]/g, "");
+        const titleKey = tour.title.toLowerCase();
+        const match =
+          recs.find((r) => r.id === tour.id) ||
+          recs.find((r) => {
+            const rCity = r.city.toLowerCase().replace(/['\s]/g, "");
+            return cityKey.includes(rCity) || rCity.includes(cityKey) || titleKey.includes(r.city.toLowerCase());
+          });
+
+        if (!match) return tour;
+        return {
+          ...tour,
+          aiScore: match.relevance_score,
+          aiReasons: match.match_reasons,
+          weatherAdvisory: match.weather_advisory ?? null,
+        };
+      });
+
+      return enriched.sort((a, b) => (b.aiScore ?? 0) - (a.aiScore ?? 0));
+    } catch (err) {
+      console.warn("AI tour ranking fallback:", err);
+      return baseTours;
+    } finally {
+      setAiRankingLoading(false);
+    }
+  };
+
+  const handleRunAiSmartMatch = async (overrideQuery?: string) => {
+    const q = overrideQuery !== undefined ? overrideQuery : aiQuery;
+    if (overrideQuery !== undefined) {
+      setAiQuery(overrideQuery);
+    }
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const reranked = await applyAiRecommendationRanking(tours, q);
+    setTours(reranked);
   };
 
   useEffect(() => {
@@ -1176,6 +1244,13 @@ export function RecommendedToursScreen() {
 
   const handleBookTour = (tour: TourItem) => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    recommendationEngine
+      .recordBanditFeedback(
+        tour.destination_city.toLowerCase().replace(/['\s]/g, "_"),
+        1.0,
+        { item_id: tour.id }
+      )
+      .catch(() => {});
     const slot = getSelectedSlot(tour.id);
     const size = getGroupSize(tour.id);
     const pricing = calculateGroupTierPricing(tour.price, size);
@@ -1300,6 +1375,49 @@ export function RecommendedToursScreen() {
         </Pressable>
       </View>
 
+      {/* AI Smart Match Natural-Language Search Bar */}
+      <View style={styles.aiSearchContainer}>
+        <View style={styles.aiSearchInputRow}>
+          <Ionicons name="sparkles" size={16} color={TRIP_PURPLE} />
+          <TextInput
+            style={styles.aiSearchInput}
+            placeholder="Try: 'quiet hills under 6000' or 'sosta cox beach'"
+            placeholderTextColor="#94A3B8"
+            value={aiQuery}
+            onChangeText={setAiQuery}
+            onSubmitEditing={() => handleRunAiSmartMatch()}
+            returnKeyType="search"
+          />
+          {aiQuery.length > 0 && (
+            <Pressable onPress={() => handleRunAiSmartMatch("")} style={{ padding: 4 }}>
+              <Ionicons name="close-circle" size={16} color="#94A3B8" />
+            </Pressable>
+          )}
+          <Pressable
+            style={styles.aiSearchBtn}
+            onPress={() => handleRunAiSmartMatch()}
+          >
+            <Text style={styles.aiSearchBtnText}>{aiRankingLoading ? "..." : "Match"}</Text>
+          </Pressable>
+        </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.aiQuickRow}>
+          {[
+            { label: "Quiet Hills", query: "quiet peaceful hill nature" },
+            { label: "Beach Luxury", query: "luxury beach resort sunset" },
+            { label: "Budget Adventure", query: "sosta adventure trekking" },
+            { label: "Family Safari", query: "family wildlife boat safari" },
+          ].map((preset) => (
+            <Pressable
+              key={preset.label}
+              style={styles.aiQuickChip}
+              onPress={() => handleRunAiSmartMatch(preset.query)}
+            >
+              <Text style={styles.aiQuickChipText}>{preset.label}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      </View>
+
       {/* Dynamic Filter Tabs */}
       <View style={styles.filtersSection}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filtersRow}>
@@ -1330,7 +1448,9 @@ export function RecommendedToursScreen() {
         <View style={styles.listingHeaderRow}>
           <View>
             <Text style={styles.listingHeading}>Featured Private Itineraries</Text>
-            <Text style={styles.listingSubheading}>Visual accordions, meal indicators & group tier pricing</Text>
+            <Text style={styles.listingSubheading}>
+              AI Ranked ({aiEngineVersion}) · Group tier pricing
+            </Text>
           </View>
           <View style={styles.inventoryCountBadge}>
             <Text style={styles.inventoryCountText}>{filteredTours.length} Available</Text>
@@ -1397,7 +1517,25 @@ export function RecommendedToursScreen() {
                           <Ionicons name="sparkles" size={11} color="#7C3AED" />
                           <Text style={styles.tierStatusBadgeText}>{pricing.tierBadge}</Text>
                         </View>
+                        {typeof tour.aiScore === "number" && (
+                          <View style={styles.aiMatchBadge}>
+                            <Ionicons name="analytics" size={11} color="#059669" />
+                            <Text style={styles.aiMatchBadgeText}>
+                              {Math.round(tour.aiScore * 100)}% AI Match
+                            </Text>
+                          </View>
+                        )}
                       </View>
+                      {((tour.aiReasons && tour.aiReasons.length > 0) || tour.weatherAdvisory) && (
+                        <View style={styles.aiInsightBanner}>
+                          <Ionicons name="sparkles-outline" size={13} color={TRIP_PURPLE} />
+                          <Text style={styles.aiInsightText} numberOfLines={2}>
+                            {[...(tour.aiReasons || []).slice(0, 2), tour.weatherAdvisory]
+                              .filter(Boolean)
+                              .join(" • ")}
+                          </Text>
+                        </View>
+                      )}
                     </View>
 
                     {/* 2. Package Inclusions & Exclusions (High-Contrast Tags) */}
@@ -1978,6 +2116,96 @@ const styles = StyleSheet.create({
     padding: 6,
     borderRadius: 8,
     backgroundColor: "#F1F5F9",
+  },
+  aiSearchContainer: {
+    backgroundColor: "#FFFFFF",
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: "#F1F5F9",
+  },
+  aiSearchInputRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#F8FAFC",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    gap: 8,
+  },
+  aiSearchInput: {
+    flex: 1,
+    fontSize: 13,
+    color: "#0F172A",
+    paddingVertical: 2,
+  },
+  aiSearchBtn: {
+    backgroundColor: TRIP_PURPLE,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  aiSearchBtnText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  aiQuickRow: {
+    flexDirection: "row",
+    gap: 8,
+    paddingTop: 8,
+    paddingBottom: 2,
+  },
+  aiQuickChip: {
+    backgroundColor: "#F5F3FF",
+    borderWidth: 1,
+    borderColor: "#DDD6FE",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 14,
+  },
+  aiQuickChipText: {
+    color: "#6D28D9",
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  aiMatchBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "#ECFDF5",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: "#A7F3D0",
+  },
+  aiMatchBadgeText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#059669",
+  },
+  aiInsightBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#F5F3FF",
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginTop: 8,
+    borderWidth: 1,
+    borderColor: "#EDE9FE",
+  },
+  aiInsightText: {
+    flex: 1,
+    fontSize: 11,
+    color: "#5B21B6",
+    fontWeight: "500",
+    lineHeight: 15,
   },
   filtersSection: {
     backgroundColor: "#FFFFFF",

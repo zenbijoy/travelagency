@@ -84,6 +84,7 @@ export interface FolioSummary {
 
 export interface Reservation {
   id: string;
+  folioId?: string;
   bookingReference: string;
   guestName: string;
   guestPhone: string;
@@ -180,6 +181,7 @@ export interface DashboardMetrics {
 }
 
 export interface RevenueAnalyticsData {
+  monthlyPayoutsPendingBdt?: number;
   dailyMetrics: {
     date: string;
     adr: number;
@@ -198,4 +200,123 @@ export interface RevenueAnalyticsData {
     revenueBdt: number;
     occupancyPct: number;
   }[];
+}
+
+
+// ============================================================================
+// CHANNEL MANAGER & AI DYNAMIC PRICING TYPES
+// ============================================================================
+
+export type OtaProviderType = 'booking_com' | 'airbnb' | 'shopnojatra' | 'agoda' | 'expedia' | 'ical';
+
+export interface ChannelConnection {
+  id: string;
+  provider: OtaProviderType;
+  providerLabel: string;
+  externalHotelId: string;
+  status: 'active' | 'inactive' | 'error' | 'syncing';
+  autoSyncEnabled: boolean;
+  syncIntervalMinutes: number;
+  syncDirection: 'two_way' | 'push_only' | 'pull_only';
+  lastSuccessfulSyncAt?: string;
+  lastError?: string;
+  totalMappedRooms: number;
+  icon: string;
+}
+
+export interface ChannelRoomMapping {
+  id: string;
+  roomUnitId: string;
+  roomNumber: string;
+  roomCategory: RoomCategoryType;
+  channel: OtaProviderType;
+  channelRoomId: string;
+  channelRoomName: string;
+  priceMultiplier: number;
+  isSynced: boolean;
+  lastSyncedAt?: string;
+}
+
+export interface DoubleBookingLock {
+  id: string;
+  roomUnitId: string;
+  roomNumber: string;
+  checkInDate: string;
+  checkOutDate: string;
+  lockedByChannel: OtaProviderType;
+  externalBookingRef: string;
+  guestName?: string;
+  guestContact?: string;
+  totalAmountBdt: number;
+  lockStatus: 'active' | 'released' | 'cancelled';
+  instantBroadcastStatus: {
+    booking_com: 'confirmed' | 'blocked' | 'pending';
+    airbnb: 'confirmed' | 'blocked' | 'pending';
+    shopnojatra: 'confirmed' | 'blocked' | 'pending';
+  };
+  lockedAt: string;
+  notes?: string;
+}
+
+export interface AiPricingRule {
+  id: string;
+  ruleName: string;
+  ruleCategory: 'eid_holiday' | 'puja_holiday' | 'pohela_boishakh' | 'long_weekend' | 'occupancy_demand' | 'seasonal' | 'custom';
+  multiplier: number; // e.g. 1.35
+  flatAdjustmentBdt?: number;
+  minPriceFloorBdt?: number;
+  maxPriceCeilingBdt?: number;
+  occupancyTriggerPct?: number;
+  startDate?: string;
+  endDate?: string;
+  autoApply: boolean;
+  autoSyncChannels: boolean;
+  isActive: boolean;
+  aiReasoningBn: string;
+  aiReasoningEn: string;
+  projectedRevenueLiftPct: number;
+}
+
+export interface DynamicPricingRecommendation {
+  stayDate: string;
+  dayName: string;
+  isWeekend: boolean;
+  holidayNameBn?: string;
+  holidayNameEn?: string;
+  festivalCategory?: string;
+  currentOccupancyPct: number;
+  baseRateBdt: number;
+  recommendedRateBdt: number;
+  surgeMultiplier: number;
+  rateDifferenceBdt: number;
+  projectedExtraRevenueBdt: number;
+  aiRecommendationReasonBn: string;
+  aiRecommendationReasonEn: string;
+  triggerRuleName: string;
+  isApplied: boolean;
+}
+
+export interface BookingSimulationResult {
+  success: boolean;
+  message: string;
+  originChannel: OtaProviderType;
+  roomNumber: string;
+  checkInDate: string;
+  checkOutDate: string;
+  lockId: string;
+  syncLatencyMs: number;
+  broadcastResults: Record<string, string>;
+  doubleBookingPrevented: boolean;
+  explanationBn: string;
+  explanationEn: string;
+}
+
+export interface IcalFeedItem {
+  id: string;
+  roomNumber: string;
+  feedToken: string;
+  channelName: OtaProviderType | 'generic';
+  exportUrl: string;
+  lastPolledAt?: string;
+  lastSyncStatus: 'ok' | 'error' | 'syncing';
 }

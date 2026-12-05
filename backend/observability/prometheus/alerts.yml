@@ -1,0 +1,29 @@
+groups:
+  - name: shopno_jatra_production_alerts
+    rules:
+      - alert: MicroserviceTargetDown
+        expr: up == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Microservice {{ $labels.job }} is DOWN"
+          description: "Prometheus cannot scrape {{ $labels.job }} ({{ $labels.instance }}) for >30s."
+
+      - alert: HighApi5xxErrorRate
+        expr: sum(rate(http_requests_total{status_code=~"5.."}[2m])) > 0.1
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "High 5xx Server Error Spike on {{ $labels.job }}"
+          description: "5xx error rate exceeded 0.1 req/sec over the last 2 minutes."
+
+      - alert: HighApiP95Latency
+        expr: histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le, job)) > 1.5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High p95 Latency on {{ $labels.job }}"
+          description: "95th percentile request latency exceeded 1.5 seconds for 2 minutes."

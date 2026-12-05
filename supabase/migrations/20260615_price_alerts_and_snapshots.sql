@@ -20,6 +20,14 @@ CREATE TABLE IF NOT EXISTS public.price_alerts (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+ALTER TABLE public.price_alerts
+    ADD COLUMN IF NOT EXISTS service_type TEXT NOT NULL DEFAULT 'flight',
+    ADD COLUMN IF NOT EXISTS date_flex_days INT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS target_price_paisa BIGINT NULL,
+    ADD COLUMN IF NOT EXISTS drop_percent NUMERIC NULL,
+    ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active',
+    ADD COLUMN IF NOT EXISTS last_notified_at TIMESTAMPTZ NULL;
+
 -- 2. Create price_snapshots table
 CREATE TABLE IF NOT EXISTS public.price_snapshots (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

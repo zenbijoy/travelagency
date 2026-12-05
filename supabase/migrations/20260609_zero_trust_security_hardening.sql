@@ -175,6 +175,7 @@ BEGIN
     SELECT tablename
     FROM pg_tables
     WHERE schemaname = 'public'
+      AND tablename <> 'spatial_ref_sys'
   LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY;', r.tablename);
     EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY;', r.tablename);
@@ -246,7 +247,7 @@ CREATE POLICY "Loyalty transactions read isolated" ON public.loyalty_points_tran
   USING (
     EXISTS (
       SELECT 1 FROM public.loyalty_accounts 
-      WHERE loyalty_accounts.id = loyalty_points_transactions.account_id 
+      WHERE loyalty_accounts.id = loyalty_points_transactions.loyalty_account_id 
         AND (loyalty_accounts.user_id = auth.uid() OR public.is_admin())
     )
   );
@@ -316,11 +317,11 @@ DROP POLICY IF EXISTS "Ticket messages isolated" ON public.ticket_messages;
 CREATE POLICY "Ticket messages isolated" ON public.ticket_messages
   FOR ALL TO authenticated
   USING (
-    sender_id = auth.uid() OR
+    user_id = auth.uid() OR
     EXISTS (SELECT 1 FROM public.support_tickets WHERE support_tickets.id = ticket_messages.ticket_id AND (support_tickets.user_id = auth.uid() OR public.is_admin()))
   )
   WITH CHECK (
-    sender_id = auth.uid() AND
+    user_id = auth.uid() AND
     EXISTS (SELECT 1 FROM public.support_tickets WHERE support_tickets.id = ticket_messages.ticket_id AND (support_tickets.user_id = auth.uid() OR public.is_admin()))
   );
 
@@ -352,7 +353,6 @@ DROP POLICY IF EXISTS "Wallet transactions owner read" ON public.shopno_wallet_t
 CREATE POLICY "Wallet transactions owner read" ON public.shopno_wallet_transactions
   FOR SELECT TO authenticated
   USING (
-    user_id = auth.uid() OR
     EXISTS (SELECT 1 FROM public.shopno_wallets WHERE shopno_wallets.id = shopno_wallet_transactions.wallet_id AND shopno_wallets.user_id = auth.uid()) OR
     public.is_admin()
   );
@@ -560,6 +560,9 @@ CREATE POLICY "Staff can manage hotel availability" ON public.hotel_room_availab
 
 -- 5E. AGENCY PORTAL & CHATS ROLE SEPARATION
 -- Service chats & messages between users and agencies
+ALTER TABLE public.service_chats ADD COLUMN IF NOT EXISTS agency_id UUID REFERENCES public.agencies(id) ON DELETE SET NULL;
+ALTER TABLE public.chat_messages ADD COLUMN IF NOT EXISTS sender_id UUID;
+
 DROP POLICY IF EXISTS "Service chats role separation" ON public.service_chats;
 CREATE POLICY "Service chats role separation" ON public.service_chats
   FOR ALL TO authenticated
@@ -630,11 +633,13 @@ CREATE POLICY "Admin activity logs admin only" ON public.admin_activity_logs
   USING (public.is_admin())
   WITH CHECK (public.is_admin());
 
-DROP POLICY IF EXISTS "Admin security events admin only" ON public.admin_security_events;
-CREATE POLICY "Admin security events admin only" ON public.admin_security_events
-  FOR ALL TO authenticated
-  USING (public.is_admin())
-  WITH CHECK (public.is_admin());
+DO $$
+BEGIN
+  IF to_regclass('public.admin_security_events') IS NOT NULL THEN
+    EXECUTE 'DROP POLICY IF EXISTS "Admin security events admin only" ON public.admin_security_events';
+    EXECUTE 'CREATE POLICY "Admin security events admin only" ON public.admin_security_events FOR ALL TO authenticated USING (public.is_admin()) WITH CHECK (public.is_admin())';
+  END IF;
+END $$;
 
 DROP POLICY IF EXISTS "System settings admin only" ON public.system_settings;
 CREATE POLICY "System settings admin only" ON public.system_settings
@@ -643,21 +648,17 @@ CREATE POLICY "System settings admin only" ON public.system_settings
   WITH CHECK (public.is_admin());
 
 -- KYC Documents: Private access only for owner or verified admin
-DROP POLICY IF EXISTS "KYC documents owner or admin read" ON public.kyc_documents;
-CREATE POLICY "KYC documents owner or admin read" ON public.kyc_documents
-  FOR SELECT TO authenticated
-  USING (user_id = auth.uid() OR public.is_admin());
-
-DROP POLICY IF EXISTS "KYC documents owner insert" ON public.kyc_documents;
-CREATE POLICY "KYC documents owner insert" ON public.kyc_documents
-  FOR INSERT TO authenticated
-  WITH CHECK (user_id = auth.uid());
-
-DROP POLICY IF EXISTS "KYC documents admin mutate" ON public.kyc_documents;
-CREATE POLICY "KYC documents admin mutate" ON public.kyc_documents
-  FOR UPDATE TO authenticated
-  USING (public.is_admin())
-  WITH CHECK (public.is_admin());
+DO $$
+BEGIN
+  IF to_regclass('public.kyc_documents') IS NOT NULL THEN
+    EXECUTE 'DROP POLICY IF EXISTS "KYC documents owner or admin read" ON public.kyc_documents';
+    EXECUTE 'CREATE POLICY "KYC documents owner or admin read" ON public.kyc_documents FOR SELECT TO authenticated USING (user_id = auth.uid() OR public.is_admin())';
+    EXECUTE 'DROP POLICY IF EXISTS "KYC documents owner insert" ON public.kyc_documents';
+    EXECUTE 'CREATE POLICY "KYC documents owner insert" ON public.kyc_documents FOR INSERT TO authenticated WITH CHECK (user_id = auth.uid())';
+    EXECUTE 'DROP POLICY IF EXISTS "KYC documents admin mutate" ON public.kyc_documents';
+    EXECUTE 'CREATE POLICY "KYC documents admin mutate" ON public.kyc_documents FOR UPDATE TO authenticated USING (public.is_admin()) WITH CHECK (public.is_admin())';
+  END IF;
+END $$;
 
 -- 5G. COMMUNITY FEED AUTHENTICATED MUTATION POLICIES (Replacing Insecure Anon Demo)
 DROP POLICY IF EXISTS "Posts authenticated insert" ON public.posts;

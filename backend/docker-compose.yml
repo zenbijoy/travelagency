@@ -2,7 +2,29 @@ version: "3.9"
 
 services:
   # ----------------------------------------------------------------------------
-  # 1. FastAPI Asynchronous API Service
+  # 1. Nginx Edge API Gateway & Rate-Limiting Reverse Proxy (Free BSD)
+  # ----------------------------------------------------------------------------
+  nginx_gateway:
+    image: nginx:1.25-alpine
+    container_name: shopno_nginx_gateway
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.compose.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - api
+      - tour_recommender
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:80/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    networks:
+      - shopno_network
+
+  # ----------------------------------------------------------------------------
+  # 2. FastAPI Core Asynchronous API Service
   # ----------------------------------------------------------------------------
   api:
     build:
@@ -15,18 +37,104 @@ services:
     env_file:
       - .env
     environment:
+      - SERVICE_ROLE=api
       - ENVIRONMENT=production
       - DEBUG=false
+      - QDRANT_URL=http://qdrant:6333
+      - MEILISEARCH_URL=http://meilisearch:7700
+      - RECOMMENDER_MICROSERVICE_URL=http://tour_recommender:8002
+      - PROMETHEUS_URL=http://prometheus:9090
+      - GRAFANA_URL=http://grafana:3000
+      - UPTIME_KUMA_URL=http://uptime_kuma:3001
+      - ENABLE_LIVE_ENRICHMENT=true
+      - ENABLE_AUTO_SUPERADMIN_ALERTS=true
     depends_on:
       redis:
         condition: service_healthy
       postgres:
         condition: service_healthy
+      qdrant:
+        condition: service_started
+      meilisearch:
+        condition: service_started
+      tour_recommender:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/health/live || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
     networks:
       - shopno_network
 
   # ----------------------------------------------------------------------------
-  # 2. Celery Asynchronous Task Worker
+  # 3. Dedicated Tour Recommender Microservice (FastAPI + LinUCB + RRF + Weather)
+  # ----------------------------------------------------------------------------
+  tour_recommender:
+    build:
+      context: .
+      dockerfile: microservices/tour_recommender/Dockerfile
+    container_name: shopno_tour_recommender
+    restart: unless-stopped
+    ports:
+      - "8002:8002"
+    environment:
+      - SERVICE_ROLE=recommender
+      - ENVIRONMENT=production
+      - DEBUG=false
+      - REDIS_URL=redis://redis:6379/0
+      - QDRANT_URL=http://qdrant:6333
+      - MEILISEARCH_URL=http://meilisearch:7700
+      - ENABLE_LIVE_ENRICHMENT=true
+    depends_on:
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+      meilisearch:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8002/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    networks:
+      - shopno_network
+
+  # ----------------------------------------------------------------------------
+  # 4. Qdrant Vector Search Microservice (Free Apache 2.0 HNSW Vector DB)
+  # ----------------------------------------------------------------------------
+  qdrant:
+    image: qdrant/qdrant:v1.12.1
+    container_name: shopno_qdrant
+    restart: unless-stopped
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    networks:
+      - shopno_network
+
+  # ----------------------------------------------------------------------------
+  # 5. Meilisearch Instant Search Microservice (Free MIT Typo-Tolerant Search)
+  # ----------------------------------------------------------------------------
+  meilisearch:
+    image: getmeili/meilisearch:v1.11
+    container_name: shopno_meilisearch
+    restart: unless-stopped
+    ports:
+      - "7700:7700"
+    environment:
+      - MEILI_ENV=production
+      - MEILI_NO_ANALYTICS=true
+    volumes:
+      - meili_data:/meili_data
+    networks:
+      - shopno_network
+
+  # ----------------------------------------------------------------------------
+  # 6. Celery Worker, Beat Watchdog Scheduler & Flower Monitor (Free BSD)
   # ----------------------------------------------------------------------------
   celery_worker:
     build:
@@ -35,12 +143,16 @@ services:
     container_name: shopno_celery_worker
     restart: unless-stopped
     command: ["celery", "-A", "app.tasks.celery_app.celery_app", "worker", "--loglevel=info", "--concurrency=4"]
+    env_file:
+      - .env
     environment:
+      - SERVICE_ROLE=api
       - ENVIRONMENT=production
       - DATABASE_URL=${DATABASE_URL}
       - REDIS_URL=${REDIS_URL}
       - CELERY_BROKER_URL=${CELERY_BROKER_URL}
       - CELERY_RESULT_BACKEND=${CELERY_RESULT_BACKEND}
+      - ENABLE_AUTO_SUPERADMIN_ALERTS=true
     depends_on:
       redis:
         condition: service_healthy
@@ -49,8 +161,49 @@ services:
     networks:
       - shopno_network
 
+  celery_beat:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: shopno_celery_beat
+    restart: unless-stopped
+    command: ["celery", "-A", "app.tasks.celery_app.celery_app", "beat", "--loglevel=info"]
+    env_file:
+      - .env
+    environment:
+      - SERVICE_ROLE=api
+      - ENVIRONMENT=production
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=${REDIS_URL}
+      - CELERY_BROKER_URL=${CELERY_BROKER_URL}
+      - CELERY_RESULT_BACKEND=${CELERY_RESULT_BACKEND}
+      - QDRANT_URL=http://qdrant:6333
+      - MEILISEARCH_URL=http://meilisearch:7700
+      - RECOMMENDER_MICROSERVICE_URL=http://tour_recommender:8002
+      - ENABLE_AUTO_SUPERADMIN_ALERTS=true
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    networks:
+      - shopno_network
+
+  flower:
+    image: mher/flower:2.0
+    container_name: shopno_flower
+    restart: unless-stopped
+    command: ["celery", "--broker=redis://redis:6379/1", "flower", "--port=5555"]
+    ports:
+      - "5555:5555"
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - shopno_network
+
   # ----------------------------------------------------------------------------
-  # 3. Redis In-Memory Cache, Rate Limiter & Message Broker
+  # 7. Redis Cache, Bandit Store, Broker & Prometheus Exporter (Free BSD/MIT)
   # ----------------------------------------------------------------------------
   redis:
     image: redis:7-alpine
@@ -69,11 +222,23 @@ services:
     networks:
       - shopno_network
 
+  redis_exporter:
+    image: oliver006/redis_exporter:v1.63.0
+    container_name: shopno_redis_exporter
+    restart: unless-stopped
+    environment:
+      - REDIS_ADDR=redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - shopno_network
+
   # ----------------------------------------------------------------------------
-  # 4. PostgreSQL Database (Local Container / Standalone Fallback)
+  # 8. PostgreSQL 16 + pgvector Database (Free OSS Vector + Relational Store)
   # ----------------------------------------------------------------------------
   postgres:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16
     container_name: shopno_postgres
     restart: unless-stopped
     ports:
@@ -92,6 +257,67 @@ services:
     networks:
       - shopno_network
 
+  # ----------------------------------------------------------------------------
+  # 9. Free Observability & Auto-Alerting Stack (Prometheus + Alertmanager + Grafana + Uptime Kuma)
+  # ----------------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: shopno_prometheus
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      - api
+      - tour_recommender
+    networks:
+      - shopno_network
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: shopno_alertmanager
+    restart: unless-stopped
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    depends_on:
+      - api
+    networks:
+      - shopno_network
+
+  grafana:
+    image: grafana/grafana-oss:11.3.0
+    container_name: shopno_grafana
+    restart: unless-stopped
+    ports:
+      - "3001:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-shopnojatra-grafana-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - shopno_network
+
+  uptime_kuma:
+    image: louislam/uptime-kuma:1
+    container_name: shopno_uptime_kuma
+    restart: unless-stopped
+    ports:
+      - "3002:3001"
+    volumes:
+      - uptime_kuma_data:/app/data
+    networks:
+      - shopno_network
+
 networks:
   shopno_network:
     driver: bridge
@@ -99,3 +325,8 @@ networks:
 volumes:
   redis_data:
   pgdata:
+  qdrant_data:
+  meili_data:
+  prometheus_data:
+  grafana_data:
+  uptime_kuma_data:

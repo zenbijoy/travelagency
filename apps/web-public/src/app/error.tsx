@@ -24,7 +24,7 @@ export default function ErrorPage({
         Travel Service Notice
       </h1>
       <p className="mt-2 max-w-md text-sm text-slate-600 dark:text-slate-400">
-        We encountered a temporary issue while fetching travel data. Our flight and hotel reservation network remains active.
+        We could not load this page right now. No booking or payment was submitted. Please retry or return to destination discovery.
       </p>
       <div className="mt-6 flex gap-3">
         <button

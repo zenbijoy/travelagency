@@ -41,6 +41,7 @@ import {
   LiveBusMap3DRef,
 } from "../components/tracking/LiveBusMap3D";
 import { colors } from "../theme/colors";
+import { transitTelemetryService, TelemetryGpsUpdate } from "../services/transitTelemetryService";
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get("window");
 
@@ -95,6 +96,29 @@ export const BusLiveTrackingScreen: React.FC = () => {
     }, 1200);
 
     return () => clearInterval(timer);
+  }, [selectedBus.id]);
+
+  // Real-time WebSocket GPS Highway Telemetry Sync
+  useEffect(() => {
+    const tracking = transitTelemetryService.connectLiveTracking(
+      "transit",
+      selectedBus.id,
+      (update: TelemetryGpsUpdate) => {
+        if (update.latitude && update.longitude) {
+          setLivePos((prev) => ({
+            ...prev,
+            latitude: update.latitude,
+            longitude: update.longitude,
+            speedKmh: update.speed_kmh || prev.speedKmh,
+            heading: update.heading ?? prev.heading,
+          }));
+        }
+      }
+    );
+
+    return () => {
+      tracking.disconnect();
+    };
   }, [selectedBus.id]);
 
   // Handle "I'm on board / আমি বাসে আছি" Crowdsource GPS synchronization

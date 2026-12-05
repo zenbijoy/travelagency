@@ -5,8 +5,11 @@ import { Footer } from '../components/Footer';
 import { ThemeProvider } from '../lib/theme-context';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://shopnojatra.com';
+
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://shopnojatra.com'),
+  metadataBase: new URL(siteUrl),
+  alternates: { canonical: '/' },
   title: 'ShopnoJatra | Bangladesh’s Premier Travel, Flight & Hotel Booking Platform',
   description:
     'Discover destinations and search connected hotel, flight, and itinerary services across Bangladesh with ShopnoJatra.',
@@ -24,7 +27,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: 'ShopnoJatra - স্বপ্নযাত্রা • Explore Bangladesh',
     description: 'Premier AI-powered travel booking, hotel reservations, and curated expeditions across Bangladesh.',
-    url: 'https://shopnojatra.com',
+    url: siteUrl,
     siteName: 'ShopnoJatra',
     images: [
       {

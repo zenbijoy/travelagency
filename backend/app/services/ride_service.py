@@ -1022,6 +1022,27 @@ class RideService:
 
         await self.db.commit()
         await self.db.refresh(ping)
+
+        # Broadcast live GPS position over WebSockets to subscribed passengers / recipients
+        try:
+            from app.websockets.connection_manager import ws_manager
+            ws_payload = {
+                "type": "location_update",
+                "latitude": ping.latitude,
+                "longitude": ping.longitude,
+                "speed_kmh": ping.speed_kmh,
+                "heading": ping.heading,
+                "recorded_at": ping.recorded_at.isoformat() if ping.recorded_at else None,
+            }
+            if trip_id is not None:
+                ws_payload["trip_id"] = str(trip_id)
+                await ws_manager.broadcast_to_channel(f"rider_tracking:{trip_id}", ws_payload)
+            if delivery_job_id is not None:
+                ws_payload["delivery_job_id"] = str(delivery_job_id)
+                await ws_manager.broadcast_to_channel(f"delivery_tracking:{delivery_job_id}", ws_payload)
+        except Exception as ws_err:
+            logger.debug(f"WebSocket broadcast on location ping: {ws_err}")
+
         return {
             "ping": ping,
             "computed_speed_kmh": computed_speed,

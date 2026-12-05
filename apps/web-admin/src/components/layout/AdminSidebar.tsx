@@ -13,7 +13,8 @@ import {
   Layers,
   ChevronRight,
   LogOut,
-  UserCheck
+  UserCheck,
+  Images
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { Badge } from '@/components/ui/Badge';
@@ -52,8 +53,9 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ currentPath, onNavig
       group: 'Tenants & Onboarding',
       items: [
         { id: 'agencies', label: 'B2B Agencies', path: '/tenants/agencies', icon: Building2 },
-        { id: 'kyc', label: 'KYC Review Queue', path: '/tenants/kyc', icon: FileCheck2, badge: '5 Pending' },
-        { id: 'hotels', label: 'Hotel Inventory', path: '/tenants/hotels', icon: Hotel }
+        { id: 'kyc', label: 'KYC Review Queue', path: '/tenants/kyc', icon: FileCheck2 },
+        { id: 'hotels', label: 'Hotel Inventory', path: '/tenants/hotels', icon: Hotel },
+        { id: 'tourism-images', label: 'Tourism Image Intel', path: '/tourism/images', icon: Images }
       ]
     },
     {
@@ -61,7 +63,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ currentPath, onNavig
       items: [
         { id: 'transactions', label: 'Transaction Ledger', path: '/oversight/transactions', icon: Receipt },
         { id: 'gateways', label: 'Payment Gateways', path: '/oversight/gateways', icon: CreditCard },
-        { id: 'refunds', label: 'Refunds & Disputes', path: '/refunds', icon: RotateCcw, badge: '6 Review' }
+        { id: 'refunds', label: 'Refunds & Disputes', path: '/refunds', icon: RotateCcw }
       ]
     },
     {

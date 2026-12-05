@@ -201,6 +201,22 @@ class DecisionPipelineInput(BaseModel):
             "expires_at",
             "valid_until",
             "location",
+            "title",
+            "body",
+            "message",
+            "cta_label",
+            "cta",
+            "reminder_type",
+            "scheduled_notification_id",
+            "bypass_quiet_hours",
+            "hotel_name",
+            "check_in_date",
+            "check_in_time",
+            "check_out_date",
+            "check_out_time",
+            "days_until_departure",
+            "product_type",
+            "is_user_authored_reminder",
         ):
             if fact_key in pl and fact_key not in verified_facts:
                 verified_facts[fact_key] = pl[fact_key]
@@ -545,6 +561,11 @@ class NotificationDecisionPipeline:
             request.priority,
             {**request.metadata, **request.verified_facts},
         )
+        is_user_requested = request.event_type.lower() in (
+            "user.scheduled_reminder",
+            "user.notification_snoozed_reminder",
+            "user.test_notification",
+        )
 
         # Load active rule configuration once for the entire batch
         rule_cfg = await RelevanceEngine.get_active_rule_config(db)
@@ -855,7 +876,7 @@ class NotificationDecisionPipeline:
                 now_utc=now,
             )
 
-            if not fat_decision.allow:
+            if not fat_decision.allow and not is_user_requested:
                 results.append(
                     await self._build_suppressed_result(
                         db,
@@ -904,7 +925,7 @@ class NotificationDecisionPipeline:
 
             # Step 9: Duplicate / similar suppression (TTL window)
             steps_executed.append("9_duplicate_similar_suppression")
-            if not critical_flag and request.dedup_ttl_hours > 0:
+            if not critical_flag and not is_user_requested and request.dedup_ttl_hours > 0:
                 dup_found = False
                 for past_log in recent_logs_by_user.get(uid, []):
                     if past_log.event_type == request.event_type and past_log.category == category:
@@ -1120,7 +1141,11 @@ class NotificationDecisionPipeline:
                 confidence_tier=render_conf_tier,
                 priority=request.priority,
                 category=category,
-                allow_ai=bool(request.allow_ai_enrichment and snapshot.personalization_enabled),
+                allow_ai=bool(
+                    not is_user_requested
+                    and request.allow_ai_enrichment
+                    and snapshot.personalization_enabled
+                ),
                 ai_config=ai_cfg,
             )
             rendered = ai_res.content
@@ -1456,6 +1481,19 @@ class NotificationDecisionPipeline:
             "confidence_score": confidence_score,
             "explanation_factors": explanation_factors,
             "language": rendered.language,
+            **{
+                k: metadata[k]
+                for k in (
+                    "reminder_type",
+                    "scheduled_notification_id",
+                    "booking_id",
+                    "booking_reference",
+                    "schedule_type",
+                    "snoozed_from_id",
+                    "is_test",
+                )
+                if k in metadata and metadata[k] is not None
+            },
         }
 
         for ch in channels:

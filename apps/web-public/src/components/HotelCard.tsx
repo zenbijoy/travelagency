@@ -16,10 +16,10 @@ export function HotelCard({ hotel }: { hotel: Hotel }) {
           sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 33vw"
           className="object-cover transition-transform duration-500 group-hover:scale-105"
         />
-        <div className="absolute left-3 top-3 flex items-center gap-1 rounded-lg bg-navy-900/80 px-2 py-1 text-xs font-semibold text-white backdrop-blur-sm">
+        {hotel.starRating > 0 && <div className="absolute left-3 top-3 flex items-center gap-1 rounded-lg bg-navy-900/80 px-2 py-1 text-xs font-semibold text-white backdrop-blur-sm">
           <StarIcon className="h-3.5 w-3.5 text-gold-400" fill="#E5A93C" />
           <span>{hotel.starRating} Star Hotel</span>
-        </div>
+        </div>}
         {hotel.featured && (
           <div className="absolute right-3 top-3 rounded-lg bg-gold-500 px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide text-navy-950">
             Featured
@@ -55,7 +55,7 @@ export function HotelCard({ hotel }: { hotel: Hotel }) {
 
         {/* Rating and Price */}
         <div className="mt-5 flex items-end justify-between border-t border-slate-100 pt-3 dark:border-slate-800">
-          <div className="flex items-center gap-1.5">
+          {hotel.reviewCount > 0 && hotel.reviewScore > 0 && <div className="flex items-center gap-1.5">
             <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-600 text-xs font-bold text-white">
               {hotel.reviewScore}
             </span>
@@ -63,15 +63,15 @@ export function HotelCard({ hotel }: { hotel: Hotel }) {
               <span className="font-bold text-slate-700 dark:text-slate-200">Guest rating</span>
               <br />({hotel.reviewCount} reviews)
             </div>
-          </div>
+          </div>}
 
-          <div className="text-right">
-            <div className="text-xs text-slate-400">Starts from</div>
+          {(hotel.startingPriceValue || 0) > 0 && <div className="text-right">
+            <div className="text-xs text-slate-400">Listed nightly rate</div>
             <div className="text-base font-extrabold text-navy-900 dark:text-gold-400">
-              ৳ {hotel.startingPriceBDT.toLocaleString()}
+              {hotel.priceCurrency || 'BDT'} {(hotel.startingPriceValue || 0).toLocaleString()}
             </div>
             <div className="text-[10px] text-slate-400">/ night</div>
-          </div>
+          </div>}
         </div>
       </div>
     </div>

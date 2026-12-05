@@ -153,6 +153,18 @@ class NotificationUserPreference(Base, UUIDMixin, TimestampMixin):
     quiet_hours_end: Mapped[str] = mapped_column(String(10), default="07:00", nullable=False)
     timezone: Mapped[str] = mapped_column(String(50), default="Asia/Dhaka", nullable=False)
     frequency_cap_marketing_per_day: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    # Automatic notification preferences
+    auto_trip_reminders: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    auto_checkin_reminders: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    auto_price_drop_alerts: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    auto_abandoned_search: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    auto_weather_alerts: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    auto_digest_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    auto_reminder_offsets_minutes: Mapped[List[int]] = mapped_column(
+        JSON_JSONB,
+        default=lambda: [10080, 4320, 1440, 120],
+        nullable=False,
+    )
 
 
 class NotificationTemplate(Base, UUIDMixin, TimestampMixin):
@@ -312,4 +324,43 @@ class Notification(Base, UUIDMixin, TimestampMixin):
     priority: Mapped[str] = mapped_column(String(20), default="normal", nullable=False)
     channels: Mapped[List[str]] = mapped_column(JSON_ARRAY_TEXT, default=lambda: ["in_app"], nullable=False)
     data: Mapped[Dict[str, Any]] = mapped_column(JSON_JSONB, default=dict, nullable=False)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    archived_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    snoozed_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+
+
+class ScheduledNotification(Base, UUIDMixin, TimestampMixin):
+    """
+    User-configured Timed & Recurring Notifications (`public.user_scheduled_notifications`).
+    Supports one-time reminders, recurring schedules (daily/weekly/monthly/custom_interval),
+    and booking-linked countdown reminders staged into `notification_outbox` when due.
+    """
+    __tablename__ = "user_scheduled_notifications"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(index=True, nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    reminder_type: Mapped[str] = mapped_column(String(50), default="custom", nullable=False, index=True)
+    category: Mapped[str] = mapped_column(String(50), default="booking", nullable=False)
+    schedule_type: Mapped[str] = mapped_column(String(30), default="once", nullable=False)
+    scheduled_for: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    next_run_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    last_run_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    timezone: Mapped[str] = mapped_column(String(50), default="Asia/Dhaka", nullable=False)
+    interval_minutes: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    days_of_week: Mapped[List[int]] = mapped_column(JSON_JSONB, default=list, nullable=False)
+    channels: Mapped[List[str]] = mapped_column(
+        JSON_ARRAY_TEXT,
+        default=lambda: ["in_app", "push"],
+        nullable=False,
+    )
+    priority: Mapped[int] = mapped_column(Integer, default=7, nullable=False)
+    bypass_quiet_hours: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    booking_id: Mapped[Optional[uuid.UUID]] = mapped_column(nullable=True, index=True)
+    offset_minutes: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    deep_link: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    data: Mapped[Dict[str, Any]] = mapped_column(JSON_JSONB, default=dict, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="active", nullable=False, index=True)
+    trigger_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    max_occurrences: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

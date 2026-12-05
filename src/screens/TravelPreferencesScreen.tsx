@@ -30,6 +30,7 @@ import {
 } from "../store/personalizationStore";
 import { ROUTES } from "../constants/routes";
 import { fcmNotificationService } from "../services/fcmNotificationService";
+import { useNotificationStore } from "../store/notificationStore";
 
 interface OptionItem<T extends string = string> {
   key: T;
@@ -1614,6 +1615,121 @@ export function TravelPreferencesScreen() {
                 true: colors.primary,
               }}
             />
+          </View>
+        </View>
+
+        {/* 6b. Automatic Notification Rules & Timed Reminder Controls */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
+        >
+          <Text style={[styles.sectionTitle, { color: colors.text }]}>
+            {isBn
+              ? "স্বয়ংক্রিয় ও টাইমড নোটিফিকেশন"
+              : "Automatic & Timed Notifications"}
+          </Text>
+          <Text style={[styles.sectionHint, { color: colors.subtext }]}>
+            {isBn
+              ? "কোন কোন স্মার্ট ভ্রমণ সতর্কতা স্বয়ংক্রিয়ভাবে চলবে তা নির্ধারণ করুন।"
+              : "Control which smart automatic triggers run for your bookings and searches."}
+          </Text>
+
+          {(
+            [
+              {
+                key: "auto_trip_reminders",
+                en: "Automatic Trip Countdown (7d / 3d / 1d / 2h)",
+                bn: "স্বয়ংক্রিয় যাত্রা কাউন্টডাউন (৭দিন/৩দিন/১দিন/২ঘ)",
+              },
+              {
+                key: "auto_checkin_reminders",
+                en: "Hotel Check-In & Check-Out Reminders",
+                bn: "হোটেল চেক-ইন ও চেক-আউট রিমাইন্ডার",
+              },
+              {
+                key: "auto_price_drop_alerts",
+                en: "Automatic Price Drop Alerts",
+                bn: "স্বয়ংক্রিয় মূল্য হ্রাস সতর্কতা",
+              },
+              {
+                key: "auto_weather_alerts",
+                en: "Destination Weather Advisories",
+                bn: "গন্তব্যের আবহাওয়া সতর্কতা",
+              },
+              {
+                key: "auto_abandoned_search",
+                en: "Incomplete Booking Recovery Reminders",
+                bn: "অসম্পূর্ণ বুকিং রিমাইন্ডার",
+              },
+              {
+                key: "auto_digest_enabled",
+                en: "Personalized Travel Digest",
+                bn: "ব্যক্তিগতকৃত ভ্রমণ ডাইজেস্ট",
+              },
+            ] as const
+          ).map((autoItem) => (
+            <View key={autoItem.key} style={styles.toggleRow}>
+              <Text style={[styles.rowLabel, { color: colors.text }]}>
+                {isBn ? autoItem.bn : autoItem.en}
+              </Text>
+              <Switch
+                value={np[autoItem.key] !== false}
+                onValueChange={(val) => {
+                  void updatePreferences({ [autoItem.key]: val });
+                }}
+                trackColor={{
+                  false: isDark ? "#334155" : "#cbd5e1",
+                  true: colors.primary,
+                }}
+              />
+            </View>
+          ))}
+
+          <View style={{ flexDirection: "row", gap: 10, marginTop: 12 }}>
+            <Pressable
+              onPress={async () => {
+                const count = await useNotificationStore
+                  .getState()
+                  .syncAutomaticReminders();
+                showToast(
+                  isBn
+                    ? `${count}টি স্বয়ংক্রিয় রিমাইন্ডার সিঙ্ক হয়েছে।`
+                    : `Synced ${count} automatic booking reminder(s).`
+                );
+              }}
+              style={[
+                styles.chip,
+                {
+                  flex: 1,
+                  backgroundColor: colors.primary,
+                  borderColor: colors.primary,
+                  alignItems: "center",
+                },
+              ]}
+            >
+              <Text style={[styles.chipText, { color: "#FFFFFF" }]}>
+                {isBn ? "বুকিং রিমাইন্ডার সিঙ্ক" : "Sync Auto Reminders"}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => router.push(ROUTES.SCREENS.NOTIFICATIONS as any)}
+              style={[
+                styles.chip,
+                {
+                  flex: 1,
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                  alignItems: "center",
+                },
+              ]}
+            >
+              <Text style={[styles.chipText, { color: colors.primary }]}>
+                {isBn ? "টাইমড রিমাইন্ডার দেখুন" : "Manage Timed Alerts"}
+              </Text>
+            </Pressable>
           </View>
         </View>
 

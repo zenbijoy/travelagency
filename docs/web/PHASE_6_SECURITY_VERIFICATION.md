@@ -35,4 +35,18 @@ Audit date: 2026-11-27. Source review only. No live endpoint or browser security
 
 ## Verification results
 
-- Pending direct TypeScript/build checks. Results will be recorded after commands run.
+- `pnpm.cmd --filter @shopnojatra/web-public typecheck`: passed.
+- `pnpm.cmd --filter @shopnojatra/web-agency typecheck`: passed.
+- `pnpm.cmd --filter @shopnojatra/web-hotel typecheck`: passed.
+- `pnpm.cmd --filter @shopnojatra/web-admin typecheck`: passed.
+- `pnpm.cmd --filter @shopnojatra/api-client typecheck`: passed.
+- `pnpm.cmd --filter @shopnojatra/web-public build`: passed. During static generation, tour marketplace fetches logged `ECONNREFUSED`; the static build completed successfully with the unavailable-data handling.
+- `pnpm.cmd --filter @shopnojatra/web-agency build`: passed.
+- `pnpm.cmd --filter @shopnojatra/web-hotel build`: passed.
+- `pnpm.cmd --filter @shopnojatra/web-admin build`: passed.
+- `pnpm.cmd --filter @shopnojatra/web-public test`: passed, 1 test file and 5 tests.
+- `pnpm.cmd --filter @shopnojatra/web-public lint`: passed with two existing unused-variable warnings in `TourCard.tsx` and `theme-context.tsx`; no errors.
+- `git diff --check`: passed.
+- Calling the PowerShell `pnpm` shim directly was blocked by execution policy. The equivalent `pnpm.cmd` commands ran successfully.
+
+These checks validate compilation and existing public unit tests only. They do not verify live authentication, tenant isolation, API authorization, persistence, or portal workflows.

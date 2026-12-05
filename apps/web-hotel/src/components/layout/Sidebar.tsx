@@ -9,10 +9,20 @@ import {
   Building2,
   KeyRound,
   ShieldCheck,
-  ChevronRight
+  ChevronRight,
+  Globe,
+  Flame
 } from 'lucide-react';
 
-export type ActiveTab = 'dashboard' | 'rooms' | 'reservations' | 'housekeeping' | 'rates' | 'reports';
+export type ActiveTab = 
+  | 'dashboard' 
+  | 'rooms' 
+  | 'reservations' 
+  | 'housekeeping' 
+  | 'channel_manager'
+  | 'dynamic_pricing'
+  | 'rates' 
+  | 'reports';
 
 interface SidebarProps {
   activeTab: ActiveTab;
@@ -33,14 +43,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const navigationItems: {
     id: ActiveTab;
     label: string;
+    subLabel?: string;
     icon: React.ReactNode;
-    badge?: number;
+    badge?: number | string;
     badgeColor?: string;
   }[] = [
     {
       id: 'dashboard',
       label: 'Dashboard',
       icon: <LayoutDashboard className="w-5 h-5" />,
+    },
+    {
+      id: 'channel_manager',
+      label: 'Channel Manager',
+      subLabel: 'Booking, Airbnb & Sync',
+      icon: <Globe className="w-5 h-5 text-emerald-400" />,
+      badge: 'Shield ON',
+      badgeColor: 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-mono text-[9px]',
+    },
+    {
+      id: 'dynamic_pricing',
+      label: 'AI Dynamic Pricing',
+      subLabel: 'Eid & Festival Surge',
+      icon: <Sparkles className="w-5 h-5 text-indigo-400" />,
+      badge: 'AI Active',
+      badgeColor: 'bg-purple-500/20 text-purple-300 border border-purple-500/30 font-mono text-[9px]',
     },
     {
       id: 'rooms',
@@ -63,7 +90,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     {
       id: 'rates',
-      label: 'Rates & Inventory',
+      label: 'Rates & Blocks',
       icon: <SlidersHorizontal className="w-5 h-5" />,
     },
     {
@@ -117,11 +144,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <span className={isActive ? 'text-emerald-400' : 'text-slate-400'}>
                   {item.icon}
                 </span>
-                <span>{item.label}</span>
+                <div className="text-left">
+                  <div>{item.label}</div>
+                  {item.subLabel && (
+                    <div className="text-[10px] font-normal text-slate-500 leading-none mt-0.5">
+                      {item.subLabel}
+                    </div>
+                  )}
+                </div>
               </div>
 
-              {item.badge !== undefined && item.badge > 0 && (
-                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${item.badgeColor}`}>
+              {item.badge !== undefined && (typeof item.badge === 'string' ? item.badge.length > 0 : item.badge > 0) && (
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${item.badgeColor || 'bg-slate-800 text-slate-300'}`}>
                   {item.badge}
                 </span>
               )}

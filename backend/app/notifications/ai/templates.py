@@ -512,6 +512,126 @@ def render_deterministic_notification(
     ):
         return _render_critical_event(et, facts, lang, chosen_tone, deep_link)
 
+    # 0. User-configured Timed / Snoozed / Test Notifications (preserve user-authored text)
+    if et in (
+        "user.scheduled_reminder",
+        "user.notification_snoozed_reminder",
+        "user.test_notification",
+    ):
+        custom_title = str(facts.get("title") or "").strip()
+        custom_body = str(facts.get("body") or facts.get("message") or "").strip()
+        if not custom_title:
+            custom_title = (
+                "নির্ধারিত ভ্রমণ রিমাইন্ডার"
+                if lang == "bn"
+                else "Scheduled Travel Reminder"
+            )
+        if not custom_body:
+            custom_body = (
+                "আপনার সেট করা ভ্রমণ রিমাইন্ডারের সময় হয়েছে।"
+                if lang == "bn"
+                else "Your scheduled travel reminder is due now."
+            )
+        cta = str(
+            facts.get("cta_label")
+            or facts.get("cta")
+            or ("বিস্তারিত দেখুন" if lang == "bn" else "Open Details")
+        )
+        resolved_link = str(facts.get("deep_link") or deep_link or "/(tabs)/trips")
+        return RenderedNotificationContent(
+            title=custom_title[:200],
+            body=custom_body,
+            cta=cta,
+            deep_link=resolved_link,
+            push_short_title=custom_title[:65],
+            push_short_body=custom_body[:135],
+            in_app_title=custom_title[:200],
+            in_app_body=custom_body,
+            email_subject=custom_title[:200],
+            email_html=_build_email_html(custom_title, custom_body, cta, resolved_link, lang),
+            sms_text=f"{custom_title}: {custom_body}"[:158],
+            language=lang,
+            tone=chosen_tone,
+            confidence_tier="high",
+            template_code=et,
+            metadata={"is_user_authored_reminder": True, "lock_screen_safe": True},
+        )
+
+    # 0b. Hotel Check-in / Check-out Automatic Reminders
+    if et in ("hotel.guest.check_in_reminder", "hotel.guest.check_out_reminder"):
+        hotel_name = str(facts.get("hotel_name") or ("আপনার হোটেল" if lang == "bn" else "your hotel")).strip()
+        ref = str(facts.get("booking_reference") or "").strip()
+        ref_part = f" ({ref})" if ref else ""
+        if et == "hotel.guest.check_in_reminder":
+            ci_time = str(facts.get("check_in_time") or "14:00").strip()
+            if lang == "bn":
+                title = f"আজ হোটেল চেক-ইন: {hotel_name}"
+                body = f"আজ {hotel_name}-এ আপনার চেক-ইন{ref_part} নির্ধারিত রয়েছে (চেক-ইন সময়: {ci_time})। ই-ভাউচার প্রস্তুত রাখুন।"
+                cta = "বুকিং দেখুন"
+            else:
+                title = f"Hotel Check-In Today: {hotel_name}"
+                body = f"Your check-in at {hotel_name}{ref_part} is scheduled for today (standard check-in {ci_time}). Keep your booking voucher ready."
+                cta = "View Stay"
+        else:
+            co_time = str(facts.get("check_out_time") or "12:00").strip()
+            if lang == "bn":
+                title = f"আজ হোটেল চেক-আউট রিমাইন্ডার: {hotel_name}"
+                body = f"আজ {hotel_name}-এ আপনার চেক-আউট{ref_part} (চেক-আউট সময়: {co_time})। অনুগ্রহ করে বিল ও সামগ্রী যাচাই করুন।"
+                cta = "চেক-আউট তথ্য"
+            else:
+                title = f"Hotel Check-Out Reminder: {hotel_name}"
+                body = f"Your check-out at {hotel_name}{ref_part} is today (check-out time {co_time}). Please review your folio and belongings."
+                cta = "View Folio"
+        return RenderedNotificationContent(
+            title=title,
+            body=body,
+            cta=cta,
+            deep_link=str(facts.get("deep_link") or "/(tabs)/trips"),
+            push_short_title=title[:65],
+            push_short_body=body[:135],
+            in_app_title=title,
+            in_app_body=body,
+            email_subject=title,
+            email_html=_build_email_html(title, body, cta, "/(tabs)/trips", lang),
+            sms_text=f"{title}: {body}"[:158],
+            language=lang,
+            tone=chosen_tone,
+            confidence_tier="high",
+            template_code=et,
+            metadata={"lock_screen_safe": True},
+        )
+
+    # 0c. Incomplete Booking Recovery
+    if et == "automation.incomplete_booking_recovery":
+        dest_txt = _dest_label(facts.get("destination"), lang)
+        prod = str(facts.get("product_type") or "travel").strip()
+        if lang == "bn":
+            title = f"{dest_txt} বুকিংটি সম্পন্ন করুন"
+            body = f"{dest_txt} এর জন্য আপনার সংরক্ষিত {prod} বুকিংটি এখনো অপেক্ষমাণ রয়েছে। চাইলে এখনই পুনরায় শুরু করতে পারেন।"
+            cta = "বুকিং চালিয়ে যান"
+        else:
+            title = f"Complete your saved {dest_txt} booking"
+            body = f"Your saved {prod} reservation for {dest_txt} is waiting whenever you are ready to continue."
+            cta = "Resume Booking"
+        return RenderedNotificationContent(
+            title=title,
+            body=body,
+            cta=cta,
+            deep_link=str(facts.get("deep_link") or "/(tabs)/bookings"),
+            push_short_title="Saved booking waiting" if lang == "en" else "অপেক্ষমাণ বুকিং",
+            push_short_body=f"Tap to resume your saved {dest_txt} booking." if lang == "en" else f"{dest_txt} বুকিং চালিয়ে যেতে ট্যাপ করুন।",
+            in_app_title=title,
+            in_app_body=body,
+            email_subject=title,
+            email_html=_build_email_html(title, body, cta, "/(tabs)/bookings", lang),
+            sms_text=f"{title} - {cta}"[:158],
+            language=lang,
+            tone=chosen_tone,
+            confidence_tier=tier,
+            template_code="incomplete_booking_recovery",
+            metadata={"lock_screen_safe": True},
+        )
+
     # Determine target destination ONLY when relevant & medium/high confidence or explicit in verified_facts
     raw_dest = facts.get("destination") or (persona["top_destination"] if tier != "low" else None)
     dest = _dest_label(raw_dest, lang)

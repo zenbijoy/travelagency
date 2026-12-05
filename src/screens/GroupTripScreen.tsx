@@ -52,6 +52,12 @@ import {
 import { TripTopBudgetBar } from "../components/trip/TripTopBudgetBar";
 import { TripSplitBillModal } from "../components/trip/TripSplitBillModal";
 import { TripShareExportModal } from "../components/trip/TripShareExportModal";
+import { GroupTripWalletHub } from "../components/trip/GroupTripWalletHub";
+import { GroupTripDepositModal } from "../components/trip/GroupTripDepositModal";
+import {
+  groupWalletService,
+  GroupWalletSummary,
+} from "../services/trip/groupWalletService";
 import { appEventBus, APP_EVENTS } from "../services/events/appEventBus";
 import { copyToClipboard } from "../utils/clipboard";
 import { safeGoBack } from "../utils/navigationHelper";
@@ -67,7 +73,7 @@ export const GroupTripScreen: React.FC = () => {
 
   // Active Tab
   const [activeTab, setActiveTab] = useState<
-    "home" | "itinerary" | "proposals" | "expenses" | "invite"
+    "home" | "wallet" | "itinerary" | "proposals" | "expenses" | "invite"
   >(
     (params?.tab as any) || "home"
   );
@@ -79,6 +85,8 @@ export const GroupTripScreen: React.FC = () => {
   const [items, setItems] = useState<TripItem[]>([]);
   const [proposals, setProposals] = useState<TripProposal[]>([]);
   const [expenses, setExpenses] = useState<GroupExpense[]>([]);
+  const [sharedWalletSummary, setSharedWalletSummary] = useState<GroupWalletSummary | null>(null);
+  const [showHomeDepositModal, setShowHomeDepositModal] = useState<boolean>(false);
 
   // Concurrency & Notice
   const [conflictNotice, setConflictNotice] = useState<string | null>(null);
@@ -95,6 +103,8 @@ export const GroupTripScreen: React.FC = () => {
 
   // Form states: Create Trip
   const [newTripTitle, setNewTripTitle] = useState("");
+  const [newTripDestination, setNewTripDestination] = useState("");
+  const [newTripTargetBudget, setNewTripTargetBudget] = useState("");
   const [newTripStart, setNewTripStart] = useState(
     new Date().toISOString().split("T")[0]
   );
@@ -185,16 +195,18 @@ export const GroupTripScreen: React.FC = () => {
 
         if (selected) {
           setActiveTrip(selected);
-          const [mList, iList, pList, eList] = await Promise.all([
+          const [mList, iList, pList, eList, wSummary] = await Promise.all([
             groupTripService.getMembers(selected.id),
             groupTripService.getItems(selected.id),
             groupTripService.getProposals(selected.id),
             groupTripService.getExpenses(selected.id),
+            groupWalletService.getWalletSummary(selected.id),
           ]);
           setMembers(mList);
           setItems(iList);
           setProposals(pList);
           setExpenses(eList);
+          setSharedWalletSummary(wSummary);
           if (!expensePayerId && user?.id) {
             setExpensePayerId(user.id);
           }
@@ -314,13 +326,18 @@ export const GroupTripScreen: React.FC = () => {
     }
     try {
       setLoading(true);
+      const targetBdt = parseFloat(newTripTargetBudget) || 0;
       const trip = await groupTripService.createTrip({
         title: newTripTitle.trim(),
+        destination: newTripDestination.trim() || "ভ্রমণ গন্তব্য",
+        targetBudgetBdt: targetBdt,
         startDate: newTripStart,
         endDate: newTripEnd,
       });
       setShowCreateTripModal(false);
       setNewTripTitle("");
+      setNewTripDestination("");
+      setNewTripTargetBudget("");
       await loadTripData(trip.id);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (err: any) {
@@ -562,10 +579,11 @@ export const GroupTripScreen: React.FC = () => {
     if (!activeInviteLink && !activeTrip) return;
     const link =
       activeInviteLink || `https://shopnojatra.com/group-trip/${activeTrip?.id}`;
+    const dest = (activeTrip as any)?.destination || "আমাদের ট্যুর";
     try {
       await Share.share({
-        title: `${activeTrip?.title} - স্বপ্নযাত্রা গ্রুপ ট্রিপে যোগ দিন`,
-        message: `আমাদের সাথে "${activeTrip?.title}" গ্রুপ ট্রিপে যুক্ত হতে এই লিংকে ক্লিক করুন:\n${link}`,
+        title: `${activeTrip?.title} - স্বপ্নযাত্রা ফ্রেন্ডস ট্যুর`,
+        message: `দোস্ত! "${activeTrip?.title}" (${dest}) ফ্রেন্ডস গ্রুপ ট্যুরে যুক্ত হও!\n\nসবাই মিলে বিকাশ/নগদ দিয়ে একটি শেয়ার্ড ডিজিটাল ওয়ালেটে টাকা জমা দিচ্ছি যাতে হোটেল ও গাড়ি সরাসরি ফান্ড থেকে বুক করা যায়।\n\nগ্রুপ ট্রিপে যোগ দেওয়ার লিংক:\n${link}\n\nইনভাইট কোড: ${(activeTrip as any)?.invite_code || activeTrip?.id?.slice(0, 8)}`,
         url: link,
       });
     } catch {
@@ -707,6 +725,25 @@ export const GroupTripScreen: React.FC = () => {
         </TouchableOpacity>
 
         <TouchableOpacity
+          style={[styles.tabItem, activeTab === "wallet" && styles.tabItemActive]}
+          onPress={() => setActiveTab("wallet")}
+        >
+          <Ionicons
+            name="wallet"
+            size={16}
+            color={activeTab === "wallet" ? BRAND_BLUE : "#6B7280"}
+          />
+          <Text
+            style={[
+              styles.tabText,
+              activeTab === "wallet" && styles.tabTextActive,
+            ]}
+          >
+            ওয়ালেট ও বুকিং
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
           style={[
             styles.tabItem,
             activeTab === "itinerary" && styles.tabItemActive,
@@ -814,6 +851,104 @@ export const GroupTripScreen: React.FC = () => {
               onAddExpensePress={() => setShowAddExpenseModal(true)}
               onSplitBillPress={() => setShowSplitBillModal(true)}
             />
+
+            {/* Shared Escrow Wallet Spotlight Card */}
+            <View style={styles.walletSpotlightCard}>
+              <View style={styles.spotlightTopRow}>
+                <View style={{ flex: 1 }}>
+                  <View style={styles.spotlightBadge}>
+                    <Ionicons name="shield-checkmark" size={13} color="#059669" />
+                    <Text style={styles.spotlightBadgeText}>শেয়ার্ড ডিজিটাল এসক্রো ওয়ালেট</Text>
+                  </View>
+                  <Text style={styles.spotlightBalLabel}>বর্তমান ফান্ড ব্যালেন্স</Text>
+                  <Text style={styles.spotlightBalVal}>৳{sharedWalletSummary?.balanceBdt || "0.00"}</Text>
+                </View>
+
+                <TouchableOpacity
+                  style={styles.spotlightDepositBtn}
+                  onPress={() => setShowHomeDepositModal(true)}
+                >
+                  <Ionicons name="add-circle" size={16} color="#FFFFFF" />
+                  <Text style={styles.spotlightDepositBtnText}>বিকাশ / নগদ জমা</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.spotlightProgressRow}>
+                <Text style={styles.spotlightProgressText}>
+                  লক্ষ্য: ৳{sharedWalletSummary?.targetAmountBdt || "২০,০০০"} ({sharedWalletSummary?.collectionPercentage || 0}% সংগৃহীত)
+                </Text>
+                <TouchableOpacity onPress={() => setActiveTab("wallet")}>
+                  <Text style={styles.spotlightLink}>হোটেল ও গাড়ি বুকিং ➔</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.spotlightActionRow}>
+                <TouchableOpacity
+                  style={styles.spotlightHubBtn}
+                  onPress={() => setActiveTab("wallet")}
+                >
+                  <Ionicons name="bed-outline" size={16} color={BRAND_BLUE} />
+                  <Text style={styles.spotlightHubBtnText}>হোটেল ও রিসোর্ট বুক</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.spotlightHubBtn}
+                  onPress={() => setActiveTab("wallet")}
+                >
+                  <Ionicons name="car-sport-outline" size={16} color={BRAND_BLUE} />
+                  <Text style={styles.spotlightHubBtnText}>চাঁদের গাড়ি রিজার্ভ</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {/* ─── Shared Escrow Digital Wallet Spotlight Card ─── */}
+            <View style={styles.walletSpotlightCard}>
+              <View style={styles.spotlightTopRow}>
+                <View style={{ flex: 1 }}>
+                  <View style={styles.spotlightBadge}>
+                    <Ionicons name="shield-checkmark" size={13} color="#059669" />
+                    <Text style={styles.spotlightBadgeText}>শেয়ার্ড ডিজিটাল এসক্রো ওয়ালেট</Text>
+                  </View>
+                  <Text style={styles.spotlightBalLabel}>বর্তমান শেয়ার্ড ফান্ড ব্যালেন্স</Text>
+                  <Text style={styles.spotlightBalVal}>৳{sharedWalletSummary?.balanceBdt || "0.00"}</Text>
+                </View>
+
+                <TouchableOpacity
+                  style={styles.spotlightDepositBtn}
+                  onPress={() => setShowHomeDepositModal(true)}
+                >
+                  <Ionicons name="add-circle" size={16} color="#FFFFFF" />
+                  <Text style={styles.spotlightDepositBtnText}>বিকাশ / নগদ জমা</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.spotlightProgressRow}>
+                <Text style={styles.spotlightProgressText}>
+                  লক্ষ্য: ৳{sharedWalletSummary?.targetAmountBdt || "২০,০০০"} ({sharedWalletSummary?.collectionPercentage || 0}% সংগৃহীত)
+                </Text>
+                <TouchableOpacity onPress={() => setActiveTab("wallet")}>
+                  <Text style={styles.spotlightLink}>হোটেল ও গাড়ি বুকিং ➔</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.spotlightActionRow}>
+                <TouchableOpacity
+                  style={styles.spotlightHubBtn}
+                  onPress={() => setActiveTab("wallet")}
+                >
+                  <Ionicons name="bed-outline" size={16} color={BRAND_BLUE} />
+                  <Text style={styles.spotlightHubBtnText}>হোটেল ও রিসোর্ট বুক</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.spotlightHubBtn}
+                  onPress={() => setActiveTab("wallet")}
+                >
+                  <Ionicons name="car-sport-outline" size={16} color={BRAND_BLUE} />
+                  <Text style={styles.spotlightHubBtnText}>চাঁদের গাড়ি রিজার্ভ</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
 
             {/* Members Card */}
             <View style={styles.card}>
@@ -930,7 +1065,20 @@ export const GroupTripScreen: React.FC = () => {
           </View>
         )}
 
-        {/* ════════════ TAB 2: ITINERARY ════════════ */}
+        {/* ════════════ TAB 2: SHARED WALLET & AUTO-BOOKINGS ════════════ */}
+        {activeTab === "wallet" && activeTrip && (
+          <View style={styles.tabContent}>
+            <GroupTripWalletHub
+              tripId={activeTrip.id}
+              tripTitle={activeTrip.title}
+              destination={(activeTrip as any).destination || "সাজেক ভ্যালি"}
+              isOwner={myRole === "owner"}
+              onBookingAdded={() => loadTripData(activeTrip.id)}
+            />
+          </View>
+        )}
+
+        {/* ════════════ TAB 3: ITINERARY ════════════ */}
         {activeTab === "itinerary" && (
           <View style={styles.tabContent}>
             {/* Days Selector */}
@@ -1480,12 +1628,62 @@ export const GroupTripScreen: React.FC = () => {
               </TouchableOpacity>
             </View>
 
-            <Text style={styles.inputLabel}>ট্রিপের নাম / গন্তব্য</Text>
+            {/* Destination Presets */}
+            <Text style={styles.inputLabel}>জনপ্রিয় গন্তব্য নির্বাচন করুন:</Text>
+            <View style={styles.destChipsRow}>
+              {[
+                { name: "সাজেক ভ্যালি", title: "সাজেক ভ্যালি ফ্রেন্ডস ট্যুর", budget: "20000" },
+                { name: "কক্সবাজার", title: "কক্সবাজার ফ্রেন্ডস ট্যুর", budget: "25000" },
+                { name: "শ্রীমঙ্গল", title: "শ্রীমঙ্গল চা বাগান ট্যুর", budget: "15000" },
+                { name: "বান্দরবান", title: "বান্দরবান মেঘের দেশ ট্যুর", budget: "18000" },
+              ].map((dest, i) => (
+                <TouchableOpacity
+                  key={i}
+                  style={[
+                    styles.destChip,
+                    newTripDestination === dest.name && styles.destChipActive,
+                  ]}
+                  onPress={() => {
+                    setNewTripDestination(dest.name);
+                    setNewTripTitle(dest.title);
+                    setNewTripTargetBudget(dest.budget);
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.destChipText,
+                      newTripDestination === dest.name && styles.destChipTextActive,
+                    ]}
+                  >
+                    {dest.name}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <Text style={styles.inputLabel}>ট্রিপের নাম</Text>
             <TextInput
               style={styles.inputField}
               placeholder="যেমন: সেন্টমার্টিন ফ্রেন্ডস ট্যুর"
               value={newTripTitle}
               onChangeText={setNewTripTitle}
+            />
+
+            <Text style={styles.inputLabel}>গন্তব্য (যেকোনো স্থান)</Text>
+            <TextInput
+              style={styles.inputField}
+              placeholder="যেমন: সিলেট, বান্দরবান, সাজেক, সুন্দরবন বা যেকোনো গন্তব্য"
+              value={newTripDestination}
+              onChangeText={setNewTripDestination}
+            />
+
+            <Text style={styles.inputLabel}>লক্ষ্যমাত্রা বাজেট (BDT)</Text>
+            <TextInput
+              style={styles.inputField}
+              placeholder="যেমন: ২০০০০"
+              keyboardType="numeric"
+              value={newTripTargetBudget}
+              onChangeText={setNewTripTargetBudget}
             />
 
             <Text style={styles.inputLabel}>শুরুর তারিখ (YYYY-MM-DD)</Text>
@@ -1506,7 +1704,7 @@ export const GroupTripScreen: React.FC = () => {
               style={styles.primaryBtn}
               onPress={handleCreateTrip}
             >
-              <Text style={styles.primaryBtnText}>ট্রিপ তৈরি করুন</Text>
+              <Text style={styles.primaryBtnText}>ট্রিপ ও শেয়ার্ড ওয়ালেট তৈরি করুন</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -1743,6 +1941,18 @@ export const GroupTripScreen: React.FC = () => {
           })),
         } as any}
       />
+
+      {/* ─── Home Shared Escrow Deposit Modal ─── */}
+      {activeTrip && (
+        <GroupTripDepositModal
+          visible={showHomeDepositModal}
+          onClose={() => setShowHomeDepositModal(false)}
+          tripId={activeTrip.id}
+          tripTitle={activeTrip.title}
+          currentBalanceBdt={sharedWalletSummary?.balanceBdt || "0.00"}
+          onDepositSuccess={() => loadTripData(activeTrip.id)}
+        />
+      )}
     </SafeAreaView>
   );
 };
@@ -2485,5 +2695,134 @@ const styles = StyleSheet.create({
   payerPillTextActive: {
     color: "#FFFFFF",
     fontWeight: "500",
+  },
+  // Wallet Spotlight Card Styles
+  walletSpotlightCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 2,
+    gap: 12,
+  },
+  spotlightTopRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+  },
+  spotlightBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#D1FAE5",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 12,
+    alignSelf: "flex-start",
+    gap: 4,
+    marginBottom: 4,
+  },
+  spotlightBadgeText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#065F46",
+  },
+  spotlightBalLabel: {
+    fontSize: 12,
+    color: "#6B7280",
+  },
+  spotlightBalVal: {
+    fontSize: 24,
+    fontWeight: "800",
+    color: "#111827",
+  },
+  spotlightDepositBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#E2136E",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    gap: 6,
+    shadowColor: "#E2136E",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  spotlightDepositBtnText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  spotlightProgressRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingVertical: 4,
+    borderTopWidth: 1,
+    borderTopColor: "#F3F4F6",
+  },
+  spotlightProgressText: {
+    fontSize: 11,
+    color: "#4B5563",
+    fontWeight: "500",
+  },
+  spotlightLink: {
+    fontSize: 12,
+    color: BRAND_BLUE,
+    fontWeight: "700",
+  },
+  spotlightActionRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  spotlightHubBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#EFF6FF",
+    borderWidth: 1,
+    borderColor: "#BFDBFE",
+    paddingVertical: 9,
+    borderRadius: 10,
+    gap: 6,
+  },
+  spotlightHubBtnText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: BRAND_BLUE,
+  },
+  destChipsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    marginVertical: 4,
+  },
+  destChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 16,
+    backgroundColor: "#F3F4F6",
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+  },
+  destChipActive: {
+    backgroundColor: BRAND_BLUE,
+    borderColor: BRAND_BLUE,
+  },
+  destChipText: {
+    fontSize: 12,
+    color: "#374151",
+    fontWeight: "500",
+  },
+  destChipTextActive: {
+    color: "#FFFFFF",
+    fontWeight: "700",
   },
 });

@@ -4,3 +4,4 @@ export * from './flight';
 export * from './hotel';
 export * from './agency';
 export * from './refund';
+export * from './discovery';

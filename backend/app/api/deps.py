@@ -7,15 +7,19 @@ import uuid
 from typing import AsyncGenerator, Optional
 from fastapi import Depends, Header, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.exceptions import AuthenticationError, BadRequestError, PermissionDeniedError
 from app.core.redis import get_redis
 from app.core.security import decode_supabase_jwt
+from app.models.hotel import Hotel
+from app.models.tenant import Tenant, TenantMembership
+from app.models.user import Agency, AgencyTeamMember, HotelStaff
 from app.repositories.user_repository import UserRepository
 from app.schemas.tenant import TenantContext
-from app.schemas.user import CurrentUser, UserRole
+from app.schemas.user import CurrentUser, UserRole, UserTenantMembershipSummary
 from app.services.authorization_service import AuthorizationService
 from app.services.tenant_service import TenantService
 
@@ -65,20 +69,91 @@ async def get_current_user(
 
     # 2. Authoritative Agency Association (Database-only)
     agency_id = await user_repo.get_user_agency_id(user_uuid)
+    agency_name: Optional[str] = None
+    agency_role: Optional[str] = None
     if agency_id:
         roles.append(UserRole.AGENCY.value)
+        agency_row = (
+            await db.execute(select(Agency).where(Agency.id == agency_id))
+        ).scalar_one_or_none()
+        if agency_row:
+            agency_name = agency_row.name
+            if agency_row.owner_user_id == user_uuid:
+                agency_role = "AGENCY_OWNER"
+            else:
+                tm_row = (
+                    await db.execute(
+                        select(AgencyTeamMember.role).where(
+                            AgencyTeamMember.agency_id == agency_id,
+                            AgencyTeamMember.user_id == user_uuid,
+                            AgencyTeamMember.status == "active",
+                        )
+                    )
+                ).scalar_one_or_none()
+                agency_role = tm_row or "AGENCY_STAFF"
 
     # 3. Authoritative Hotel Staff Association (Database-only)
     hotel_id = await user_repo.get_user_hotel_id(user_uuid)
+    hotel_name: Optional[str] = None
+    hotel_role: Optional[str] = None
     if hotel_id:
         roles.append(UserRole.HOTEL_STAFF.value)
+        hotel_row = (
+            await db.execute(select(Hotel).where(Hotel.id == hotel_id))
+        ).scalar_one_or_none()
+        if hotel_row:
+            hotel_name = hotel_row.name
+        hs_role = (
+            await db.execute(
+                select(HotelStaff.role).where(
+                    HotelStaff.hotel_id == hotel_id,
+                    HotelStaff.user_id == user_uuid,
+                    HotelStaff.status == "active",
+                )
+            )
+        ).scalar_one_or_none()
+        hotel_role = hs_role or "hotel_staff"
 
-    # 4. Check user profile for non-privileged informational tags only
+    # 4. Authoritative Tenant Memberships (Database-only)
+    tm_stmt = (
+        select(Tenant, TenantMembership)
+        .join(
+            TenantMembership,
+            and_(
+                TenantMembership.tenant_id == Tenant.id,
+                TenantMembership.user_id == user_uuid,
+                TenantMembership.status == "active",
+            ),
+        )
+        .where(Tenant.status == "active")
+        .order_by(Tenant.name)
+    )
+    tm_rows = (await db.execute(tm_stmt)).all()
+    tenant_memberships = [
+        UserTenantMembershipSummary(
+            tenant_id=t.id,
+            name=t.name,
+            slug=t.slug,
+            role=m.role,
+            status=m.status,
+        )
+        for t, m in tm_rows
+    ]
+    active_tenant_id = tenant_memberships[0].tenant_id if len(tenant_memberships) == 1 else None
+
+    # 5. Check user profile for non-privileged informational tags only
     profile = await user_repo.get_user_profile(user_uuid)
-    if profile and profile.role:
-        # Prevent privilege escalation: untrusted profile string cannot grant admin/agency
-        if profile.role in [UserRole.CREATOR.value, UserRole.PARTNER.value, UserRole.USER.value]:
-            roles.append(profile.role)
+    full_name: Optional[str] = None
+    if profile:
+        full_name = profile.display_name or (
+            f"{profile.first_name or ''} {profile.last_name or ''}".strip() or None
+        )
+        if profile.role:
+            # Prevent privilege escalation: untrusted profile string cannot grant admin/agency
+            if profile.role in [UserRole.CREATOR.value, UserRole.PARTNER.value, UserRole.USER.value]:
+                roles.append(profile.role)
+    if not full_name:
+        full_name = user_metadata.get("full_name") or user_metadata.get("name")
 
     # Resolve primary role with strict hierarchy (Never grant Admin without active_admin)
     if active_admin:
@@ -97,12 +172,19 @@ async def get_current_user(
     return CurrentUser(
         id=user_uuid,
         email=email,
+        full_name=full_name,
         role=primary_role,
         roles=list(set(roles)),
         admin_role=admin_role,
         admin_permissions=admin_permissions,
         agency_id=agency_id,
+        agency_name=agency_name,
+        agency_role=agency_role,
         hotel_id=hotel_id,
+        hotel_name=hotel_name,
+        hotel_role=hotel_role,
+        tenant_memberships=tenant_memberships,
+        active_tenant_id=active_tenant_id,
         is_active=True,
         metadata={**user_metadata, **app_metadata},
     )

@@ -19,6 +19,7 @@ export const Header: React.FC = () => {
     currentTenant,
     activeRole,
     currentUser,
+    logout,
   } = useAgency();
 
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
@@ -119,11 +120,17 @@ export const Header: React.FC = () => {
               <span className="text-xs font-semibold text-white block">{currentUser.name}</span>
               <span className="text-[10px] text-slate-400 block">{currentTenant.slug}</span>
             </div>
-            <img
-              src={currentUser.avatarUrl}
-              alt={currentUser.name}
-              className="w-8 h-8 rounded-lg object-cover ring-1 ring-emerald-500/40"
-            />
+            {currentUser.avatarUrl ? (
+              <img
+                src={currentUser.avatarUrl}
+                alt={currentUser.name}
+                className="w-8 h-8 rounded-lg object-cover ring-1 ring-emerald-500/40"
+              />
+            ) : (
+              <div className="w-8 h-8 rounded-lg bg-emerald-500/20 text-emerald-300 flex items-center justify-center text-xs font-bold ring-1 ring-emerald-500/40">
+                {(currentUser.name || 'A').charAt(0).toUpperCase()}
+              </div>
+            )}
           </button>
 
           {userDropdownOpen && (
@@ -141,7 +148,10 @@ export const Header: React.FC = () => {
                   My Profile
                 </button>
                 <button
-                  onClick={() => setUserDropdownOpen(false)}
+                  onClick={() => {
+                    setUserDropdownOpen(false);
+                    logout();
+                  }}
                   className="w-full flex items-center gap-2 px-3 py-2 text-xs text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors"
                 >
                   <LogOut className="w-4 h-4" />

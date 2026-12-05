@@ -187,3 +187,10 @@ google-services.json
 
 expo-env.d.ts
 # @end expo-cli
+
+
+# Scraped/research storage artifacts (synced to R2, not git)
+storage/competitor_intel/
+storage/external_sources/
+storage/tourism_research/
+storage/travel_sources/

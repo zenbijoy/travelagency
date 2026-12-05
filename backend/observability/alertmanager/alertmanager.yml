@@ -1,0 +1,15 @@
+global:
+  resolve_timeout: 5m
+
+route:
+  group_by: ["alertname", "job"]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 15m
+  receiver: "shopno_superadmin_webhook"
+
+receivers:
+  - name: "shopno_superadmin_webhook"
+    webhook_configs:
+      - url: "http://api:8000/api/v1/monitoring/webhooks/alertmanager"
+        send_resolved: true

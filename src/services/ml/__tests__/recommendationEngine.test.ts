@@ -378,4 +378,31 @@ describe("RecommendationEngine & ML Hybrid Scoring Suite", () => {
       expect(bench.opsPerSec).toBeGreaterThan(200); // hundreds to thousands of ops/sec
     });
   });
+
+  // ============================================================================
+  // 7. V4.0 SMART TOUR RECOMMENDATIONS & BANGLISH NLP INTENT
+  // ============================================================================
+  describe("Requirement 7: Smart Tour Recommendations & Natural Language Intent", () => {
+    it("should parse Banglish/English natural queries in offline mode and score tours", async () => {
+      mockedApiRequest.mockRejectedValueOnce(new Error("Offline"));
+
+      const res = await recommendationEngine.getSmartTourRecommendations({
+        user_id: "smart-tour-user",
+        natural_query: "quiet serene tea garden tour",
+        limit: 4,
+      });
+
+      expect(res.success).toBe(true);
+      expect(res.source).toBe("offline_heuristics");
+      expect(res.engine_version).toBe("4.0.0-multi-stage-hybrid");
+      expect(res.recommendations.length).toBeGreaterThan(0);
+      for (const item of res.recommendations) {
+        expect(item.item_type).toBe("tour");
+        expect(item.relevance_score).toBeGreaterThanOrEqual(0.0);
+        expect(item.relevance_score).toBeLessThanOrEqual(1.0);
+      }
+      // Sreemangal / Sylhet quiet tea tour should score strongly
+      expect(res.recommendations.some((r) => r.region === "sylhet")).toBe(true);
+    });
+  });
 });

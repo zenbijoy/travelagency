@@ -138,7 +138,10 @@ async def detect_trip_preparation_reminders_async(
 
         for booking in bookings:
             pref = prefs.get(booking.user_id)
-            if pref is not None and not pref.category_booking:
+            if pref is not None and (
+                not pref.category_booking
+                or not bool(getattr(pref, "auto_trip_reminders", True))
+            ):
                 suppressed += 1
                 continue
 
@@ -296,7 +299,10 @@ async def detect_hotel_checkin_checkout_reminders_async(
 
         for booking in bookings:
             pref = prefs.get(booking.user_id)
-            if pref is not None and not pref.category_booking:
+            if pref is not None and (
+                not pref.category_booking
+                or not bool(getattr(pref, "auto_checkin_reminders", True))
+            ):
                 suppressed += 1
                 continue
 
@@ -529,6 +535,7 @@ async def detect_incomplete_booking_recovery_async(
             if pref is not None and (
                 not pref.category_booking
                 or not pref.category_marketing
+                or not bool(getattr(pref, "auto_abandoned_search", True))
                 or (not pref.push_enabled and not pref.email_enabled and not pref.in_app_enabled)
             ):
                 suppressed_opt_out += 1
@@ -839,3 +846,135 @@ def detect_incomplete_booking_recovery_task() -> Dict[str, Any]:
 def detect_disruption_and_refund_alerts_task() -> Dict[str, Any]:
     """Periodic task for disruption monitoring and refund state-change outbox alerts."""
     return _run_async(detect_disruption_and_refund_alerts_async)
+
+
+# ---------------------------------------------------------------------------
+# 5. USER-SET TIMED / RECURRING NOTIFICATIONS & PERSONALIZED AUTOMATIONS
+# ---------------------------------------------------------------------------
+
+_AUTOMATION_PREF_FLAG_MAP: Dict[str, str] = {
+    "B": "auto_price_drop_alerts",
+    "C": "auto_abandoned_search",
+    "D": "auto_trip_reminders",
+    "G": "auto_weather_alerts",
+    "J": "auto_digest_enabled",
+}
+
+
+async def process_scheduled_notifications_async(
+    session: Optional[AsyncSession] = None,
+    now_utc: Optional[datetime] = None,
+    limit: int = 100,
+) -> Dict[str, Any]:
+    """Claim due user-set timed notifications and stage them into notification_outbox."""
+    from app.services.scheduled_notification_service import ScheduledNotificationService
+
+    current_utc = _ensure_utc(now_utc) or datetime.now(timezone.utc)
+
+    async def _execute(db: AsyncSession) -> Dict[str, Any]:
+        res = await ScheduledNotificationService.process_due_scheduled_notifications(
+            db,
+            now_utc=current_utc,
+            limit=limit,
+        )
+        if res.get("staged", 0) > 0 or res.get("expired_completed", 0) > 0:
+            await db.commit()
+        return res
+
+    if session is not None:
+        return await _execute(session)
+    async with AsyncSessionLocal() as db:
+        return await _execute(db)
+
+
+async def dispatch_automatic_notifications_async(
+    session: Optional[AsyncSession] = None,
+    now_utc: Optional[datetime] = None,
+    automation_keys: Tuple[str, ...] = ("A", "B", "C", "D", "E", "G", "H", "I", "J"),
+    limit_per_key: int = 100,
+) -> Dict[str, Any]:
+    """
+    Evaluate personalized travel automations (A-J) across active users and stage
+    eligible notifications idempotently into `notification_outbox`.
+    """
+    from app.notifications.personalization.automations import TravelAutomationsService
+
+    current_utc = _ensure_utc(now_utc) or datetime.now(timezone.utc)
+    day_bucket = current_utc.strftime("%Y-%m-%d")
+
+    async def _execute(db: AsyncSession) -> Dict[str, Any]:
+        staged = 0
+        deduplicated = 0
+        suppressed = 0
+        evaluated_by_key: Dict[str, int] = {}
+
+        for key in automation_keys:
+            try:
+                specs = await TravelAutomationsService.evaluate_automation(
+                    db,
+                    key,
+                    limit=limit_per_key,
+                    now=current_utc,
+                )
+            except Exception as err:
+                logger.warning(f"Automatic notification evaluation skipped for {key}: {err}")
+                continue
+
+            evaluated_by_key[key] = len(specs)
+            eligible_specs = [s for s in specs if s.eligible]
+            if not eligible_specs:
+                suppressed += len(specs)
+                continue
+
+            prefs = await _load_user_preferences(db, [s.user_id for s in eligible_specs])
+            pref_flag = _AUTOMATION_PREF_FLAG_MAP.get(key)
+
+            for spec in specs:
+                if not spec.eligible:
+                    suppressed += 1
+                    continue
+                pref = prefs.get(spec.user_id)
+                if pref is not None and pref_flag and not bool(getattr(pref, pref_flag, True)):
+                    suppressed += 1
+                    continue
+
+                evt = spec.to_domain_event()
+                idem_key = f"auto:{key}:{spec.user_id}:{day_bucket}:{spec.destination or spec.route_key or 'general'}"
+                _, created = await OutboxPublisher.publish_idempotent(
+                    db,
+                    evt,
+                    idempotency_key=idem_key,
+                    scheduled_at=current_utc,
+                )
+                if created:
+                    staged += 1
+                else:
+                    deduplicated += 1
+
+        if staged > 0:
+            await db.commit()
+
+        return {
+            "status": "success",
+            "evaluated_by_key": evaluated_by_key,
+            "staged": staged,
+            "deduplicated": deduplicated,
+            "suppressed": suppressed,
+        }
+
+    if session is not None:
+        return await _execute(session)
+    async with AsyncSessionLocal() as db:
+        return await _execute(db)
+
+
+@celery_app.task(name="process_scheduled_notifications_task")
+def process_scheduled_notifications_task() -> Dict[str, Any]:
+    """Every-minute Celery task processing user-set timed notifications."""
+    return _run_async(process_scheduled_notifications_async)
+
+
+@celery_app.task(name="dispatch_automatic_notifications_task")
+def dispatch_automatic_notifications_task() -> Dict[str, Any]:
+    """Hourly Celery task evaluating automatic personalized travel notifications."""
+    return _run_async(dispatch_automatic_notifications_async)

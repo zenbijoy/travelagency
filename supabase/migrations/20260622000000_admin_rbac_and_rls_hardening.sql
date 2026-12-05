@@ -34,7 +34,7 @@ DO $$ BEGIN
   ) AND NOT EXISTS (
     SELECT 1 FROM pg_constraint
     WHERE conname = 'agency_admin_details_agency_id_unique'
-      AND conrelid = 'public.agency_admin_details'::regclass
+      AND conrelid = to_regclass('public.agency_admin_details')
   ) THEN
     ALTER TABLE public.agency_admin_details
       ADD CONSTRAINT agency_admin_details_agency_id_unique UNIQUE (agency_id);

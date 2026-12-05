@@ -5,7 +5,7 @@ User and Security Authentication Schemas.
 import uuid
 from enum import Enum
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field
 
 
 class UserRole(str, Enum):
@@ -91,21 +91,38 @@ ADMIN_ROLE_PERMISSIONS: Dict[str, List[str]] = {
 }
 
 
+class UserTenantMembershipSummary(BaseModel):
+    """Server-resolved active tenant membership returned by /api/v1/auth/me."""
+    tenant_id: uuid.UUID
+    name: str
+    slug: str
+    role: str
+    status: str = "active"
+
+
 class CurrentUser(BaseModel):
     """Authenticated user context resolved from Supabase JWT & DB RBAC."""
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
     email: Optional[str] = None
+    full_name: Optional[str] = None
     role: UserRole = UserRole.USER
     roles: List[str] = Field(default_factory=list)
     admin_role: Optional[str] = None
     admin_permissions: Dict[str, bool] = Field(default_factory=dict)
     agency_id: Optional[uuid.UUID] = None
+    agency_name: Optional[str] = None
+    agency_role: Optional[str] = None
     hotel_id: Optional[uuid.UUID] = None
+    hotel_name: Optional[str] = None
+    hotel_role: Optional[str] = None
+    tenant_memberships: List[UserTenantMembershipSummary] = Field(default_factory=list)
+    active_tenant_id: Optional[uuid.UUID] = None
     is_active: bool = True
     metadata: Dict[str, Any] = Field(default_factory=dict)
 
+    @computed_field
     @property
     def is_active_admin(self) -> bool:
         return (
@@ -113,6 +130,20 @@ class CurrentUser(BaseModel):
             or UserRole.ADMIN.value in self.roles
             or bool(self.admin_role)
         )
+
+    @computed_field
+    @property
+    def effective_permissions(self) -> List[str]:
+        if not self.is_active_admin:
+            return []
+        effective_role = (self.admin_role or "readonly").lower()
+        base = set(ADMIN_ROLE_PERMISSIONS.get(effective_role, []))
+        for perm, allowed in (self.admin_permissions or {}).items():
+            if allowed:
+                base.add(perm)
+            else:
+                base.discard(perm)
+        return sorted(base)
 
     def has_admin_permission(self, permission: str) -> bool:
         if not self.is_active_admin:

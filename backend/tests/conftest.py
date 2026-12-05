@@ -3,8 +3,12 @@ Pytest Test Fixtures and Async SQLite Test Suite Configuration.
 """
 
 import os
+import secrets
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import AsyncGenerator
+from cryptography.hazmat.primitives.asymmetric import ed25519
+from cryptography.hazmat.primitives.serialization import Encoding, PrivateFormat, PublicFormat, NoEncryption
 import jwt
 import pytest
 import pytest_asyncio
@@ -13,21 +17,32 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import StaticPool
 
 # Set testing environment variables before importing app
+_ephemeral_ticket_priv = ed25519.Ed25519PrivateKey.generate()
+_ephemeral_ticket_priv_hex = _ephemeral_ticket_priv.private_bytes(
+    Encoding.Raw, PrivateFormat.Raw, NoEncryption()
+).hex()
+_ephemeral_ticket_pub_hex = _ephemeral_ticket_priv.public_key().public_bytes(
+    Encoding.Raw, PublicFormat.Raw
+).hex()
+
 os.environ["ENVIRONMENT"] = "testing"
 os.environ["DEBUG"] = "true"
 os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
 os.environ["REDIS_URL"] = ""
+os.environ.setdefault("SECRET_KEY", secrets.token_hex(32))
 os.environ["SUPABASE_JWT_SECRET"] = "test-secret-key-with-at-least-32-characters"
+os.environ.setdefault("TICKET_SIGNING_PRIVATE_KEY", _ephemeral_ticket_priv_hex)
+os.environ.setdefault("TICKET_SIGNING_PUBLIC_KEY", _ephemeral_ticket_pub_hex)
 os.environ["BKASH_WEBHOOK_SECRET"] = "test-bkash-secret"
 os.environ["NAGAD_WEBHOOK_SECRET"] = "test-nagad-secret"
 os.environ["ROCKET_WEBHOOK_SECRET"] = "test-rocket-secret"
 os.environ["STRIPE_WEBHOOK_SECRET"] = "test-stripe-secret"
 os.environ["CARD_WEBHOOK_SECRET"] = "test-card-secret"
 
+from app.main import app
 from app.api.deps import get_db
 from app.core.config import settings
 from app.core.database import Base
-from app.main import app
 from app.tasks.celery_app import celery_app
 
 # Enable eager task execution during tests so tasks run synchronously without connecting to an external Redis broker
@@ -83,11 +98,15 @@ async def client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
 
 
 def make_test_jwt(user_id: uuid.UUID, email: str = "traveler@shopnojatra.com", role: str = "user") -> str:
-    """Generate signed test Supabase JWT."""
+    """Generate signed test Supabase JWT with valid issuer, audience, and expiry claims."""
+    now = datetime.now(timezone.utc)
     payload = {
         "sub": str(user_id),
         "email": email,
-        "aud": "authenticated",
+        "iss": settings.expected_jwt_issuer,
+        "aud": settings.SUPABASE_JWT_AUDIENCE,
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(hours=1)).timestamp()),
         "app_metadata": {"role": role},
         "user_metadata": {"full_name": "Test Traveler"},
     }

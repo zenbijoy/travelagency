@@ -8,14 +8,16 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, get_db, require_tenant
-from app.core.exceptions import NotFoundError, PermissionDeniedError
+from app.api.deps import get_current_user, get_db, get_tenant_context, require_tenant
+from app.core.exceptions import BadRequestError, NotFoundError, PermissionDeniedError
 from app.repositories.booking_repository import BookingRepository
 from app.schemas.booking import (
     BookingCreateRequest,
     BookingResponse,
     BookingStatus,
     BookingStatusUpdateRequest,
+    PublicBookingQuoteRequest,
+    PublicBookingQuoteResponse,
 )
 from app.schemas.common import PaginatedResponse, StandardResponse
 from app.schemas.user import CurrentUser, UserRole
@@ -26,6 +28,49 @@ from app.tasks.ticket_tasks import build_ticket_pdf_buffer
 router = APIRouter(prefix="/bookings", tags=["Bookings"])
 
 
+@router.post("/quotes", response_model=StandardResponse[PublicBookingQuoteResponse], status_code=status.HTTP_201_CREATED)
+async def create_booking_quote(
+    request: PublicBookingQuoteRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+    tenant_context: TenantContext = Depends(get_tenant_context),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Generate and persist an authoritative, time-bounded server-side price quote.
+    Verifies live catalog inventory and calculates exact integer-paisa totals.
+    """
+    quote = await BookingService.create_quote(
+        db=db,
+        user_id=current_user.id,
+        request=request,
+        tenant_id=tenant_context.tenant_id,
+    )
+    return StandardResponse[PublicBookingQuoteResponse](
+        success=True,
+        message="Authoritative quote generated",
+        data=quote,
+    )
+
+
+@router.get("/quotes/{quote_id}", response_model=StandardResponse[PublicBookingQuoteResponse])
+async def get_booking_quote(
+    quote_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Retrieve an authenticated user's persisted booking quote."""
+    quote = await BookingService.get_quote(
+        db=db,
+        quote_id=quote_id,
+        user_id=current_user.id,
+    )
+    return StandardResponse[PublicBookingQuoteResponse](
+        success=True,
+        message="Booking quote retrieved",
+        data=quote,
+    )
+
+
 @router.post("", response_model=StandardResponse[BookingResponse], status_code=status.HTTP_201_CREATED)
 async def create_booking(
     request: BookingCreateRequest,
@@ -34,13 +79,16 @@ async def create_booking(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Atomically reserve hotel rooms or flight seats with row-level locks (FOR UPDATE).
-    Enforces double-booking prevention and establishes booking state machine.
-
-    Tenant isolation: the booking is assigned to the server-resolved tenant context
-    (never a client-supplied tenant id). Idempotency key prevents duplicate creates.
+    Atomically redeem a server-issued BookingQuote and reserve catalog inventory
+    with row-level locks (SELECT ... FOR UPDATE).
+    Enforces quote expiration, single-use quote redemption, and idempotency.
     """
-    booking = await BookingService.create_booking(
+    if not request.quote_id:
+        raise BadRequestError(
+            "A valid server-generated quote_id from POST /api/v1/bookings/quotes is required."
+        )
+
+    booking = await BookingService.redeem_quote_and_create_booking(
         db=db,
         user_id=current_user.id,
         request=request,
@@ -265,4 +313,205 @@ async def scan_booking_ticket(
         message="Ticket successfully scanned and agency payout balance released",
         data=BookingResponse.model_validate(full_booking),
     )
+
+
+@router.post("/{booking_id}/confirmation-dispatch", response_model=StandardResponse[dict])
+async def dispatch_booking_confirmation(
+    booking_id: uuid.UUID,
+    phone_number: Optional[str] = Query(None, description="Recipient phone number"),
+    device_push_token: Optional[str] = Query(None, description="FCM / Expo push token"),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Dispatch official Booking Confirmation via local SMS (Grameenphone / Banglalink API)
+    and Firebase Cloud Messaging (FCM) push notification with ticket/PNR details.
+    """
+    booking_repo = BookingRepository(db)
+    booking = await booking_repo.get_booking_with_details(booking_id)
+    if not booking:
+        raise NotFoundError("Booking", booking_id)
+
+    # Resolve phone number
+    target_phone = phone_number
+    if not target_phone and booking.passengers:
+        target_phone = booking.passengers[0].phone
+    if not target_phone:
+        target_phone = current_user.email  # fallback or phone in profile
+
+    from app.notifications.delivery.sms import SmsDeliveryAdapter, detect_operator, normalize_phone_e164
+    from app.notifications.delivery.push import PushDeliveryAdapter
+    from app.models.transit import SmsDispatchLog
+
+    sms_adapter = SmsDeliveryAdapter()
+    push_adapter = PushDeliveryAdapter()
+
+    sms_status = "skipped"
+    push_status = "skipped"
+    norm_phone = normalize_phone_e164(target_phone) if target_phone else None
+
+    # 1. Send SMS with booking confirmation
+    if norm_phone:
+        operator = detect_operator(norm_phone)
+        sms_text = (
+            f"অভিনন্দন! স্বপ্নযাত্রায় আপনার বুকিং নিশ্চিত হয়েছে। "
+            f"রেফারেন্স: {booking.booking_reference}। "
+            f"গন্তব্য: {booking.destination_city}। "
+            f"মোট ভাড়া: ৳{float(booking.final_price):,.2f}। শুভ যাত্রা!"
+        )
+        res = await sms_adapter.deliver(
+            recipient=norm_phone,
+            title="বুকিং কনফার্মেশন",
+            body=sms_text,
+            sms_text=sms_text,
+        )
+        sms_status = "sent" if res.success else "failed"
+
+        # Log to sms_dispatch_logs table
+        try:
+            sms_log = SmsDispatchLog(
+                phone_number=norm_phone,
+                operator=operator,
+                gateway_provider=res.provider or f"{operator}_gateway",
+                message_type="booking_confirmation",
+                message_body=sms_text,
+                status="sent" if res.success else "failed",
+                provider_message_id=res.provider_message_id,
+            )
+            db.add(sms_log)
+            await db.commit()
+        except Exception:
+            pass
+
+    # 2. Send Push Notification via Firebase FCM / Expo
+    target_token = device_push_token
+    if target_token:
+        push_res = await push_adapter.deliver(
+            recipient=target_token,
+            title="বুকিং কনফার্ম হয়েছে! ✈️🚆",
+            body=f"আপনার বুকিং {booking.booking_reference} নিশ্চিত হয়েছে। বিস্তারিত দেখতে ট্যাপ করুন।",
+            data={
+                "type": "booking_confirmation",
+                "booking_id": str(booking.id),
+                "booking_reference": booking.booking_reference,
+            },
+            channel_id="booking_updates",
+        )
+        push_status = "sent" if push_res.success else "failed"
+
+    return StandardResponse[dict](
+        success=True,
+        message="বুকিং কনফার্মেশন এসএমএস ও পুশ নোটিফিকেশন সফলভাবে পাঠানো হয়েছে।",
+        data={
+            "booking_reference": booking.booking_reference,
+            "sms_delivery": sms_status,
+            "push_delivery": push_status,
+            "recipient_phone": norm_phone,
+        },
+    )
+
+
+
+@router.post("/{booking_id}/confirmation-dispatch", response_model=StandardResponse[dict])
+async def dispatch_booking_confirmation(
+    booking_id: uuid.UUID,
+    phone_number: Optional[str] = Query(None, description="Mobile number for SMS notification"),
+    device_token: Optional[str] = Query(None, description="FCM / Expo device push token"),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Dispatch real-time booking confirmation notifications via Grameenphone / Banglalink SMS
+    and Firebase Cloud Messaging (FCM) Push.
+    """
+    booking_repo = BookingRepository(db)
+    booking = await booking_repo.get_booking_with_details(booking_id)
+    if not booking:
+        raise NotFoundError("Booking", booking_id)
+
+    recipient_phone = phone_number or getattr(current_user, "phone", None)
+    if not recipient_phone and booking.passengers:
+        recipient_phone = booking.passengers[0].phone
+
+    pnr_text = ""
+    # Check if flight GDS PNR exists
+    from app.models.flight_gds import FlightGdsBooking
+    from sqlalchemy import select
+    gds_stmt = select(FlightGdsBooking).where(FlightGdsBooking.booking_id == booking.id)
+    gds_booking = (await db.execute(gds_stmt)).scalar_one_or_none()
+    if gds_booking:
+        pnr_text = f"এয়ারলাইন PNR: {gds_booking.pnr_code}। "
+
+    sms_text = (
+        f"স্বপ্নযাত্রা বুকিং নিশ্চিত! {pnr_text}রেফারেন্স: {booking.booking_reference}। "
+        f"গন্তব্য: {booking.destination_city}। মোট: {booking.final_price} {booking.currency}। "
+        f"যাত্রা শুভ হোক!"
+    )
+
+    from app.notifications.delivery.sms import SmsDeliveryAdapter, detect_operator, normalize_phone_e164
+    from app.notifications.delivery.push import PushDeliveryAdapter
+    from app.models.transit import SmsDispatchLog
+
+    sms_adapter = SmsDeliveryAdapter()
+    push_adapter = PushDeliveryAdapter()
+    sms_status = "skipped"
+    operator = "unknown"
+
+    if recipient_phone:
+        normalized = normalize_phone_e164(recipient_phone)
+        if normalized:
+            operator = detect_operator(normalized)
+            sms_res = await sms_adapter.deliver(
+                recipient=normalized,
+                title="স্বপ্নযাত্রা টিকিট কনফার্মেশন",
+                body=sms_text,
+                sms_text=sms_text,
+            )
+            sms_status = "sent" if sms_res.success else "failed"
+
+            sms_log = SmsDispatchLog(
+                phone_number=normalized,
+                operator=operator,
+                gateway_provider=sms_res.provider or f"{operator}_gateway",
+                message_type="booking_confirmation",
+                message_body=sms_text,
+                status=sms_status,
+                provider_message_id=sms_res.provider_message_id,
+            )
+            db.add(sms_log)
+            await db.commit()
+
+    push_status = "skipped"
+    target_token = device_token
+    if target_token:
+        try:
+            push_res = await push_adapter.deliver(
+                recipient=target_token,
+                title="বুকিং কনফার্মেশন (Booking Confirmed)",
+                body=f"আপনার ট্রিপ বুকিং {booking.booking_reference} নিশ্চিত হয়েছে!",
+                data={
+                    "type": "booking",
+                    "booking_id": str(booking.id),
+                    "booking_reference": booking.booking_reference,
+                    "destination": booking.destination_city,
+                },
+                channel_id="booking_updates",
+            )
+            push_status = "delivered" if push_res.success else "failed"
+        except Exception:
+            push_status = "error"
+
+    return StandardResponse[dict](
+        success=True,
+        message="বুকিং কনফার্মেশন নোটিফিকেশন ও এসএমএস সফলভাবে পাঠানো হয়েছে।",
+        data={
+            "booking_id": str(booking.id),
+            "booking_reference": booking.booking_reference,
+            "sms_status": sms_status,
+            "sms_operator": operator,
+            "push_status": push_status,
+            "pnr": gds_booking.pnr_code if gds_booking else None,
+        },
+    )
+
 

@@ -340,6 +340,13 @@ export interface NotificationPreferenceSummary {
   quiet_hours_end: string;
   timezone: string;
   frequency_cap_marketing_per_day: number;
+  auto_trip_reminders?: boolean;
+  auto_checkin_reminders?: boolean;
+  auto_price_drop_alerts?: boolean;
+  auto_abandoned_search?: boolean;
+  auto_weather_alerts?: boolean;
+  auto_digest_enabled?: boolean;
+  auto_reminder_offsets_minutes?: number[];
 }
 
 export interface PreferenceResponse {
@@ -396,6 +403,13 @@ export interface PreferenceUpdateRequest {
   quiet_hours_end?: string;
   timezone?: string;
   frequency_cap_marketing_per_day?: number;
+  auto_trip_reminders?: boolean;
+  auto_checkin_reminders?: boolean;
+  auto_price_drop_alerts?: boolean;
+  auto_abandoned_search?: boolean;
+  auto_weather_alerts?: boolean;
+  auto_digest_enabled?: boolean;
+  auto_reminder_offsets_minutes?: number[];
   extra_preferences?: Record<string, unknown>;
 }
 
@@ -479,6 +493,8 @@ export interface InboxNotificationItem {
   has_explanation: boolean;
   data: Record<string, unknown>;
   expires_at?: string | null;
+  archived_at?: string | null;
+  snoozed_until?: string | null;
   created_at: string;
 }
 
@@ -533,6 +549,127 @@ export interface NotificationWhyResponse {
   can_adjust_preferences: boolean;
   can_opt_out_category: boolean;
   preferences_route: string;
+}
+
+export interface NotificationSummaryResponse {
+  unread_count: number;
+  total_count: number;
+  archived_count: number;
+  snoozed_count: number;
+  unread_by_category: Record<string, number>;
+  active_scheduled_count: number;
+  due_soon_scheduled_count: number;
+  quiet_hours_enabled: boolean;
+  quiet_hours_active: boolean;
+  timezone: string;
+  auto_notifications_enabled_count: number;
+}
+
+export interface NotificationSnoozeResponse {
+  success: boolean;
+  notification_id: string;
+  snoozed_until: string;
+  outbox_id?: string | null;
+  message: string;
+}
+
+export interface InboxArchiveResponse {
+  success: boolean;
+  notification_id: string;
+  archived: boolean;
+  archived_at?: string | null;
+}
+
+export interface InboxDeleteResponse {
+  success: boolean;
+  notification_id: string;
+  deleted: boolean;
+}
+
+export type ScheduledScheduleType = "once" | "daily" | "weekly" | "monthly" | "custom_interval";
+export type ScheduledReminderType =
+  | "custom"
+  | "trip_departure"
+  | "hotel_checkin"
+  | "hotel_checkout"
+  | "packing"
+  | "document_expiry"
+  | "payment_due"
+  | "flight_checkin"
+  | "price_check";
+
+export interface ScheduledNotificationItem {
+  id: string;
+  user_id: string;
+  title: string;
+  message: string;
+  reminder_type: ScheduledReminderType | string;
+  category: string;
+  schedule_type: ScheduledScheduleType;
+  scheduled_for: string;
+  next_run_at?: string | null;
+  last_run_at?: string | null;
+  timezone: string;
+  interval_minutes?: number | null;
+  days_of_week: number[];
+  channels: ChannelType[];
+  priority: number;
+  bypass_quiet_hours: boolean;
+  booking_id?: string | null;
+  offset_minutes?: number | null;
+  deep_link?: string | null;
+  data: Record<string, unknown>;
+  status: "active" | "paused" | "completed" | "cancelled";
+  trigger_count: number;
+  max_occurrences?: number | null;
+  expires_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ScheduledNotificationListResponse {
+  items: ScheduledNotificationItem[];
+  total: number;
+  active_count: number;
+  paused_count: number;
+  completed_count: number;
+}
+
+export interface ScheduledNotificationCreatePayload {
+  title: string;
+  message: string;
+  reminder_type?: ScheduledReminderType;
+  category?: "booking" | "flight_alerts" | "price_alerts" | "marketing" | "community" | "security" | "system";
+  schedule_type?: ScheduledScheduleType;
+  scheduled_for: string;
+  timezone?: string;
+  interval_minutes?: number;
+  days_of_week?: number[];
+  channels?: Array<"in_app" | "push" | "email" | "sms">;
+  priority?: number;
+  bypass_quiet_hours?: boolean;
+  booking_id?: string;
+  offset_minutes?: number;
+  deep_link?: string;
+  max_occurrences?: number;
+  expires_at?: string;
+}
+
+export interface TestNotificationResult {
+  success: boolean;
+  outbox_id: string;
+  event_id: string;
+  dispatched_channels: string[];
+  notification_id?: string | null;
+  message: string;
+}
+
+export interface SyncAutomaticRemindersResult {
+  success: boolean;
+  bookings_scanned: number;
+  created_count: number;
+  outbox_staged_count: number;
+  message: string;
 }
 
 export interface DeviceRegisterRequest {
@@ -1186,6 +1323,9 @@ export const personalizationService = {
     page_size?: number;
     unread_only?: boolean;
     category?: string;
+    q?: string;
+    include_archived?: boolean;
+    archived_only?: boolean;
   }): Promise<InboxListResponse> {
     const res = await apiRequest<unknown>("/notifications", {
       method: "GET",
@@ -1194,11 +1334,23 @@ export const personalizationService = {
         page_size: params?.page_size ?? 20,
         unread_only: params?.unread_only,
         category: params?.category || undefined,
+        q: params?.q || undefined,
+        include_archived: params?.include_archived,
+        archived_only: params?.archived_only,
       },
       retries: 1,
       timeoutMs: 10000,
     });
     return unwrapResponse<InboxListResponse>(res);
+  },
+
+  async getNotificationSummary(): Promise<NotificationSummaryResponse> {
+    const res = await apiRequest<unknown>("/notifications/summary", {
+      method: "GET",
+      retries: 1,
+      timeoutMs: 10000,
+    });
+    return unwrapResponse<NotificationSummaryResponse>(res);
   },
 
   async markNotificationRead(notificationId: string): Promise<InboxReadResponse> {
@@ -1239,6 +1391,155 @@ export const personalizationService = {
       timeoutMs: 10000,
     });
     return unwrapResponse<NotificationWhyResponse>(res);
+  },
+
+  async snoozeNotification(
+    notificationId: string,
+    payload: { snooze_minutes?: number; snooze_until?: string }
+  ): Promise<NotificationSnoozeResponse> {
+    const res = await apiRequest<unknown>(`/notifications/${notificationId}/snooze`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      retries: 0,
+      timeoutMs: 10000,
+    });
+    return unwrapResponse<NotificationSnoozeResponse>(res);
+  },
+
+  async archiveNotification(notificationId: string): Promise<InboxArchiveResponse> {
+    const res = await apiRequest<unknown>(`/notifications/${notificationId}/archive`, {
+      method: "POST",
+      retries: 0,
+      timeoutMs: 10000,
+    });
+    return unwrapResponse<InboxArchiveResponse>(res);
+  },
+
+  async unarchiveNotification(notificationId: string): Promise<InboxArchiveResponse> {
+    const res = await apiRequest<unknown>(`/notifications/${notificationId}/unarchive`, {
+      method: "POST",
+      retries: 0,
+      timeoutMs: 10000,
+    });
+    return unwrapResponse<InboxArchiveResponse>(res);
+  },
+
+  async deleteNotification(notificationId: string): Promise<InboxDeleteResponse> {
+    const res = await apiRequest<unknown>(`/notifications/${notificationId}`, {
+      method: "DELETE",
+      retries: 0,
+      timeoutMs: 10000,
+    });
+    return unwrapResponse<InboxDeleteResponse>(res);
+  },
+
+  async sendTestNotification(payload?: {
+    title?: string;
+    message?: string;
+    channels?: Array<"in_app" | "push" | "email" | "sms">;
+    bypass_quiet_hours?: boolean;
+  }): Promise<TestNotificationResult> {
+    const res = await apiRequest<unknown>("/notifications/test", {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+      retries: 0,
+      timeoutMs: 12000,
+    });
+    return unwrapResponse<TestNotificationResult>(res);
+  },
+
+  async syncAutomaticReminders(): Promise<SyncAutomaticRemindersResult> {
+    const res = await apiRequest<unknown>("/notifications/automations/sync-my-reminders", {
+      method: "POST",
+      retries: 0,
+      timeoutMs: 12000,
+    });
+    return unwrapResponse<SyncAutomaticRemindersResult>(res);
+  },
+
+  async listScheduledNotifications(params?: {
+    status?: string;
+    reminder_type?: string;
+    booking_id?: string;
+  }): Promise<ScheduledNotificationListResponse> {
+    const res = await apiRequest<unknown>("/notifications/scheduled", {
+      method: "GET",
+      params,
+      retries: 1,
+      timeoutMs: 10000,
+    });
+    return unwrapResponse<ScheduledNotificationListResponse>(res);
+  },
+
+  async createScheduledNotification(
+    payload: ScheduledNotificationCreatePayload
+  ): Promise<ScheduledNotificationItem> {
+    const res = await apiRequest<unknown>("/notifications/scheduled", {
+      method: "POST",
+      body: JSON.stringify(payload),
+      retries: 0,
+      timeoutMs: 12000,
+    });
+    return unwrapResponse<ScheduledNotificationItem>(res);
+  },
+
+  async createBookingReminders(
+    bookingId: string,
+    payload?: {
+      offsets_minutes?: number[];
+      channels?: Array<"in_app" | "push" | "email" | "sms">;
+      bypass_quiet_hours?: boolean;
+    }
+  ): Promise<{
+    success: boolean;
+    booking_id: string;
+    created_count: number;
+    skipped_past_count: number;
+    items: ScheduledNotificationItem[];
+    message: string;
+  }> {
+    const res = await apiRequest<unknown>(
+      `/notifications/scheduled/from-booking/${encodeURIComponent(bookingId)}`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload ?? {}),
+        retries: 0,
+        timeoutMs: 12000,
+      }
+    );
+    return unwrapResponse(res);
+  },
+
+  async pauseScheduledNotification(reminderId: string): Promise<ScheduledNotificationItem> {
+    const res = await apiRequest<unknown>(
+      `/notifications/scheduled/${encodeURIComponent(reminderId)}/pause`,
+      { method: "POST", retries: 0, timeoutMs: 10000 }
+    );
+    return unwrapResponse<ScheduledNotificationItem>(res);
+  },
+
+  async resumeScheduledNotification(reminderId: string): Promise<ScheduledNotificationItem> {
+    const res = await apiRequest<unknown>(
+      `/notifications/scheduled/${encodeURIComponent(reminderId)}/resume`,
+      { method: "POST", retries: 0, timeoutMs: 10000 }
+    );
+    return unwrapResponse<ScheduledNotificationItem>(res);
+  },
+
+  async triggerScheduledNotificationNow(reminderId: string): Promise<TestNotificationResult> {
+    const res = await apiRequest<unknown>(
+      `/notifications/scheduled/${encodeURIComponent(reminderId)}/trigger-now`,
+      { method: "POST", retries: 0, timeoutMs: 12000 }
+    );
+    return unwrapResponse<TestNotificationResult>(res);
+  },
+
+  async deleteScheduledNotification(reminderId: string): Promise<InboxDeleteResponse> {
+    const res = await apiRequest<unknown>(
+      `/notifications/scheduled/${encodeURIComponent(reminderId)}`,
+      { method: "DELETE", retries: 0, timeoutMs: 10000 }
+    );
+    return unwrapResponse<InboxDeleteResponse>(res);
   },
 
   async registerDevice(payload: DeviceRegisterRequest): Promise<DeviceRegisterResponse> {

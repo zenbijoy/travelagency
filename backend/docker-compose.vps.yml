@@ -1,0 +1,188 @@
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: shopno_redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "volatile-lru"]
+    volumes:
+      - shopno_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - shopno_network
+
+  qdrant:
+    image: qdrant/qdrant:v1.12.1
+    container_name: shopno_qdrant
+    restart: unless-stopped
+    volumes:
+      - shopno_qdrant_data:/qdrant/storage
+    networks:
+      - shopno_network
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.11
+    container_name: shopno_meilisearch
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - MEILI_ENV=production
+      - MEILI_NO_ANALYTICS=true
+    volumes:
+      - shopno_meili_data:/meili_data
+    networks:
+      - shopno_network
+
+  tour_recommender:
+    build:
+      context: .
+      dockerfile: microservices/tour_recommender/Dockerfile
+    container_name: shopno_tour_recommender
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8022:8002"
+    env_file:
+      - .env
+    environment:
+      - SERVICE_ROLE=recommender
+      - ENVIRONMENT=production
+      - DEBUG=false
+      - REDIS_URL=redis://redis:6379/0
+      - QDRANT_URL=http://qdrant:6333
+      - MEILISEARCH_URL=http://meilisearch:7700
+      - ENABLE_LIVE_ENRICHMENT=true
+    depends_on:
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+      meilisearch:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8002/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - shopno_network
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: shopno_api
+    restart: unless-stopped
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2", "--loop", "uvloop", "--no-access-log"]
+    ports:
+      - "127.0.0.1:8020:8000"
+    env_file:
+      - .env
+    volumes:
+      - /dev/null:/app/.env:ro
+    environment:
+      - SERVICE_ROLE=api
+      - ENVIRONMENT=production
+      - DEBUG=false
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/1
+      - CELERY_RESULT_BACKEND=redis://redis:6379/2
+      - QDRANT_URL=http://qdrant:6333
+      - MEILISEARCH_URL=http://meilisearch:7700
+      - RECOMMENDER_MICROSERVICE_URL=http://tour_recommender:8002
+      - ENABLE_LIVE_ENRICHMENT=true
+      - ENABLE_AUTO_SUPERADMIN_ALERTS=true
+    depends_on:
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+      meilisearch:
+        condition: service_started
+      tour_recommender:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/health/live || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - shopno_network
+
+  celery_worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: shopno_celery_worker
+    restart: unless-stopped
+    command: ["celery", "-A", "app.tasks.celery_app.celery_app", "worker", "--loglevel=info", "--concurrency=2"]
+    env_file:
+      - .env
+    volumes:
+      - /dev/null:/app/.env:ro
+    environment:
+      - SERVICE_ROLE=worker
+      - ENVIRONMENT=production
+      - DEBUG=false
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/1
+      - CELERY_RESULT_BACKEND=redis://redis:6379/2
+      - QDRANT_URL=http://qdrant:6333
+      - MEILISEARCH_URL=http://meilisearch:7700
+      - RECOMMENDER_MICROSERVICE_URL=http://tour_recommender:8002
+      - ENABLE_AUTO_SUPERADMIN_ALERTS=true
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'celery.*worker' || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - shopno_network
+
+  celery_beat:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: shopno_celery_beat
+    restart: unless-stopped
+    command: ["celery", "-A", "app.tasks.celery_app.celery_app", "beat", "--loglevel=info", "--schedule=/tmp/celerybeat-schedule"]
+    env_file:
+      - .env
+    volumes:
+      - /dev/null:/app/.env:ro
+    environment:
+      - SERVICE_ROLE=worker
+      - ENVIRONMENT=production
+      - DEBUG=false
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/1
+      - CELERY_RESULT_BACKEND=redis://redis:6379/2
+      - QDRANT_URL=http://qdrant:6333
+      - MEILISEARCH_URL=http://meilisearch:7700
+      - RECOMMENDER_MICROSERVICE_URL=http://tour_recommender:8002
+      - ENABLE_AUTO_SUPERADMIN_ALERTS=true
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'celery.*beat' || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - shopno_network
+
+networks:
+  shopno_network:
+    driver: bridge
+
+volumes:
+  shopno_redis_data:
+  shopno_qdrant_data:
+  shopno_meili_data:

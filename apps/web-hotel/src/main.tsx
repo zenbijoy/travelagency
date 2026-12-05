@@ -23,7 +23,15 @@ const queryClient = new QueryClient({
 });
 
 function RootComponent() {
-  const { isAuthenticated } = useHotelAuth();
+  const { isAuthenticated, isLoading } = useHotelAuth();
+
+  if (isLoading) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#0b0f19] text-slate-300">
+        <p className="text-sm font-medium">Verifying hotel session and property access...</p>
+      </main>
+    );
+  }
 
   if (!isAuthenticated) {
     return <HotelLoginView />;
@@ -102,7 +110,10 @@ const routeTree = rootRoute.addChildren([
   reportsRoute,
 ]);
 
-const router = createRouter({ routeTree });
+const basePath =
+  (((import.meta as unknown as { env?: Record<string, string | undefined> }).env?.BASE_URL) || '/').replace(/\/+$/, '') || '/';
+
+const router = createRouter({ routeTree, basepath: basePath });
 
 declare module '@tanstack/react-router' {
   interface Register {

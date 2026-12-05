@@ -1,11 +1,15 @@
 import {
   PlatformGmvMetrics,
+  SystemHealthMetric,
   TenantAgency,
   AgencyVerificationStatus,
   KycSubmission,
+  KycQueueStatus,
   TenantHotel,
   HotelStatus,
   PaymentTransaction,
+  PaymentGatewayId,
+  PaymentStatus,
   GatewayHealthStatus,
   RefundRequest,
   RefundStatus,
@@ -13,525 +17,502 @@ import {
   AdminRole,
   AuditLogEntry,
   SupplierHealthMetric,
-  SystemHealthMetric
 } from '@/types';
-import { ShopnoJatraClient } from '@shopnojatra/api-client';
+import { ApiClientError } from '@shopnojatra/api-client';
+import { adminApiClient, notifyAdminSessionExpired } from '@/lib/authClient';
+export { adminApiClient };
 
-const API_BASE_URL =
-  (typeof process !== 'undefined' && process.env?.VITE_API_URL) ||
-  (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_API_URL) ||
-  'http://localhost:8000';
-
-export const adminApiClient = new ShopnoJatraClient({
-  baseUrl: API_BASE_URL,
-  getToken: () => {
-    if (typeof localStorage === 'undefined') return null;
-    return localStorage.getItem('shopnojatra_access_token') || localStorage.getItem('sj_admin_token');
-  },
-});
-import {
-  INITIAL_PLATFORM_METRICS,
-  INITIAL_SYSTEM_HEALTH,
-  INITIAL_AGENCIES,
-  INITIAL_KYC_QUEUE,
-  INITIAL_HOTELS,
-  INITIAL_TRANSACTIONS,
-  INITIAL_GATEWAYS,
-  INITIAL_REFUNDS,
-  INITIAL_ADMIN_USERS,
-  INITIAL_AUDIT_LOGS,
-  INITIAL_SUPPLIER_METRICS
-} from './mockData';
-
-class AdminDataStore {
-  private metrics = { ...INITIAL_PLATFORM_METRICS };
-  private systemHealth = [...INITIAL_SYSTEM_HEALTH];
-  private agencies = [...INITIAL_AGENCIES];
-  private kycQueue = [...INITIAL_KYC_QUEUE];
-  private hotels = [...INITIAL_HOTELS];
-  private transactions = [...INITIAL_TRANSACTIONS];
-  private gateways = [...INITIAL_GATEWAYS];
-  private refunds = [...INITIAL_REFUNDS];
-  private adminUsers = [...INITIAL_ADMIN_USERS];
-  private auditLogs = [...INITIAL_AUDIT_LOGS];
-  private suppliers = [...INITIAL_SUPPLIER_METRICS];
-
-  private logAudit(entry: Omit<AuditLogEntry, 'id' | 'timestamp'>): AuditLogEntry {
-    const timestamp = new Date().toISOString();
-    const newLog: AuditLogEntry = {
-      ...entry,
-      id: `aud-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      timestamp
-    };
-    this.auditLogs.unshift(newLog);
-    return newLog;
+function handleAdminApiError(err: unknown): never {
+  if (err instanceof ApiClientError) {
+    if (err.status === 401) {
+      notifyAdminSessionExpired();
+      throw new Error('Administrator session expired. Please sign in again.');
+    }
+    if (err.status === 403) {
+      throw new Error('Access denied: insufficient RBAC permission for this administrative action.');
+    }
+    throw new Error(err.message || `Admin API request failed (${err.status}).`);
   }
+  throw err instanceof Error ? err : new Error('Admin service is currently unavailable.');
+}
 
-  // 1. Dashboard Metrics
-  async getPlatformMetrics(): Promise<PlatformGmvMetrics> {
-    await new Promise((r) => setTimeout(r, 120));
-    return {
-      ...this.metrics,
-      activeAgencies: this.agencies.filter(a => a.status === 'verified').length,
-      activeHotels: this.hotels.filter(h => h.status === 'verified').length,
-      pendingRefundsCount: this.refunds.filter(r => r.status === 'requested' || r.status === 'processing').length,
-      pendingKycCount: this.kycQueue.filter(k => k.status === 'submitted' || k.status === 'in_review').length,
-    };
+function mapKycStatus(raw: string): KycQueueStatus {
+  const s = (raw || '').toLowerCase();
+  if (s === 'approved' || s === 'verified') return 'verified';
+  if (s === 'rejected') return 'rejected';
+  if (s === 'changes_requested' || s === 'needs_changes') return 'needs_changes';
+  if (s === 'under_review' || s === 'in_review') return 'in_review';
+  return 'submitted';
+}
+
+function mapSubmission(sub: any): KycSubmission {
+  const docs = Array.isArray(sub.documents) ? sub.documents : [];
+  return {
+    id: String(sub.id),
+    agencyId: String(sub.agency_id),
+    agencyName: String(sub.agency_name || 'Agency'),
+    submittedAt: sub.submitted_at || sub.created_at || new Date().toISOString(),
+    status: mapKycStatus(sub.status),
+    documentsCount: docs.length || Number(sub.documents_count || 0),
+    reviewedBy: sub.reviewed_by || undefined,
+    reviewedAt: sub.reviewed_at || undefined,
+    decisionReason: sub.decision_reason || undefined,
+    documents: docs.map((d: any) => ({
+      id: String(d.id),
+      type: d.doc_type || 'trade_license',
+      title: String(d.doc_type || 'document').replace(/_/g, ' ').toUpperCase(),
+      fileUrl: '',
+      sha256: d.sha256 || 'N/A',
+      uploadedAt: sub.submitted_at || sub.created_at || new Date().toISOString(),
+      extractedFields: {
+        fileName: d.file_name || 'Document',
+        mimeType: d.mime || 'application/octet-stream',
+        sizeBytes: Number(d.size_bytes || 0),
+        storageKey: d.r2_key || 'N/A',
+        expiresOn: d.expires_on || 'Not specified',
+      },
+      checks: [
+        {
+          id: `chk-sha-${d.id}`,
+          name: 'Cryptographic Digest Recorded',
+          result: d.sha256 ? 'pass' : 'warn',
+          detail: d.sha256 ? `SHA-256: ${String(d.sha256).slice(0, 16)}...` : 'Digest not provided',
+        },
+        {
+          id: `chk-r2-${d.id}`,
+          name: 'R2/S3 Object Key Verification',
+          result: d.r2_key ? 'pass' : 'fail',
+          detail: d.r2_key || 'Missing object key',
+        },
+      ],
+    })),
+    auditTrail: [
+      {
+        id: `at-sub-${sub.id}`,
+        action: 'KYC_SUBMITTED',
+        actor: sub.agency_name || 'Agency Owner',
+        timestamp: sub.submitted_at || sub.created_at || new Date().toISOString(),
+        note: `${docs.length} verification file(s) submitted`,
+      },
+      ...(sub.reviewed_at
+        ? [
+            {
+              id: `at-rev-${sub.id}`,
+              action: `KYC_${String(sub.status || 'REVIEWED').toUpperCase()}`,
+              actor: sub.reviewed_by || 'Compliance Reviewer',
+              timestamp: sub.reviewed_at,
+              note: sub.decision_reason || undefined,
+            },
+          ]
+        : []),
+    ],
+  };
+}
+
+class LiveAdminService {
+  // 1. Platform Metrics & Telemetry
+  async getPlatformMetrics(currency: 'BDT' | 'USD' = 'BDT'): Promise<PlatformGmvMetrics> {
+    try {
+      const res = await adminApiClient.admin.getMetrics();
+      const d = res.data;
+      if (!d) throw new Error('Platform metrics payload missing.');
+      return {
+        gmvBDT: Number(d.gmv_bdt || 0),
+        gmvUSD: Number(d.gmv_usd || 0),
+        activeAgencies: Number(d.active_agencies || 0),
+        activeHotels: Number(d.active_hotels || 0),
+        totalBookings: Number(d.total_bookings || 0),
+        completedBookings: Number(d.completed_bookings || 0),
+        pendingRefundsCount: Number(d.pending_refunds_count || 0),
+        pendingKycCount: Number(d.pending_kyc_count || 0),
+        grossMarginPercentage: Number(d.gross_margin_percentage || 0),
+        currency,
+        history30Days: (d.history_30_days || []).map((pt) => ({
+          date: pt.date,
+          gmvBDT: Number(pt.gmv_bdt || 0),
+          gmvUSD: Number(pt.gmv_usd || 0),
+          bookings: Number(pt.bookings || 0),
+        })),
+      };
+    } catch (err) {
+      handleAdminApiError(err);
+    }
   }
 
   async getSystemHealth(): Promise<SystemHealthMetric[]> {
-    await new Promise((r) => setTimeout(r, 80));
-    return [...this.systemHealth];
+    try {
+      const res = await adminApiClient.admin.getSystemHealth();
+      return (res.data || []).map((s: any) => ({
+        service: s.service,
+        category: s.category || 'core',
+        latencyMs: Number(s.latency_ms || 0),
+        status: s.status || 'operational',
+        lastChecked: s.last_checked || new Date().toISOString(),
+      }));
+    } catch (err) {
+      handleAdminApiError(err);
+    }
   }
 
   // 2. Tenant Management: Agencies
   async getAgencies(statusFilter = 'all', search = ''): Promise<TenantAgency[]> {
-    await new Promise((r) => setTimeout(r, 150));
-    return this.agencies.filter((agency) => {
-      const matchStatus = statusFilter === 'all' || agency.status === statusFilter;
-      const matchSearch = !search || 
-        agency.name.toLowerCase().includes(search.toLowerCase()) ||
-        agency.tradeLicenseNumber.toLowerCase().includes(search.toLowerCase()) ||
-        agency.city.toLowerCase().includes(search.toLowerCase()) ||
-        agency.ownerName.toLowerCase().includes(search.toLowerCase());
-      return matchStatus && matchSearch;
-    });
+    try {
+      const res = await adminApiClient.admin.listAgencies({
+        status: statusFilter !== 'all' ? statusFilter : undefined,
+        search: search || undefined,
+      });
+      return (res.data || []).map((a: any) => ({
+        id: String(a.id),
+        name: a.name,
+        tradeLicenseNumber: a.trade_license_number || 'Pending',
+        ownerName: a.owner_name || a.name,
+        email: a.email || '',
+        phone: a.phone || '',
+        city: a.city || 'Dhaka',
+        tier: (a.tier || 'Standard') as TenantAgency['tier'],
+        status: (a.status || 'pending') as AgencyVerificationStatus,
+        commissionRate: Number(a.commission_rate || 0),
+        totalBookings: Number(a.total_bookings || 0),
+        totalGmvBDT: Number(a.total_gmv_bdt || 0),
+        walletBalanceBDT: Number(a.wallet_balance_bdt || 0),
+        createdAt: a.created_at,
+        updatedAt: a.updated_at,
+      }));
+    } catch (err) {
+      handleAdminApiError(err);
+    }
   }
 
   async updateAgencyStatus(
-    id: string, 
-    status: AgencyVerificationStatus, 
-    actor: { id: string; name: string; role: AdminRole }, 
+    id: string,
+    status: AgencyVerificationStatus,
+    _actor: { id: string; name: string; role: AdminRole },
     reason: string
-  ): Promise<TenantAgency> {
-    const idx = this.agencies.findIndex((a) => a.id === id);
-    if (idx === -1) throw new Error('Agency not found');
-
-    const prev = this.agencies[idx];
-    const updated: TenantAgency = {
-      ...prev,
-      status,
-      updatedAt: new Date().toISOString()
-    };
-    this.agencies[idx] = updated;
-
-    this.logAudit({
-      actorId: actor.id,
-      actorName: actor.name,
-      actorRole: actor.role,
-      action: `AGENCY_STATUS_${status.toUpperCase()}`,
-      module: 'AGENCY',
-      entityType: 'TenantAgency',
-      entityId: id,
-      details: {
-        agencyName: prev.name,
-        fromStatus: prev.status,
-        toStatus: status,
-        reason
-      },
-      ipAddress: '103.145.118.24',
-      userAgent: navigator.userAgent
-    });
-
-    return updated;
+  ): Promise<{ id: string; status: string }> {
+    try {
+      const res = await adminApiClient.admin.updateAgencyStatus(id, { status, reason });
+      return res.data || { id, status };
+    } catch (err) {
+      handleAdminApiError(err);
+    }
   }
 
   // 3. Tenant Management: KYC Review Queue
   async getKycQueue(statusFilter = 'all'): Promise<KycSubmission[]> {
-    await new Promise((r) => setTimeout(r, 150));
-    return this.kycQueue
-      .filter((k) => statusFilter === 'all' || k.status === statusFilter)
-      .sort((a, b) => new Date(a.submittedAt).getTime() - new Date(b.submittedAt).getTime()); // Oldest first (FIFO)
-  }
-
-  async getKycSubmission(id: string): Promise<KycSubmission | null> {
-    await new Promise((r) => setTimeout(r, 100));
-    return this.kycQueue.find((k) => k.id === id) || null;
+    try {
+      const res = await adminApiClient.admin.kyc.getQueue();
+      const queueItems = res.data || [];
+      const detailed = await Promise.all(
+        queueItems.slice(0, 25).map(async (q) => {
+          try {
+            const subRes = await adminApiClient.admin.kyc.getSubmission(q.id);
+            return subRes.data ? mapSubmission(subRes.data) : mapSubmission(q);
+          } catch {
+            return mapSubmission(q);
+          }
+        })
+      );
+      return statusFilter === 'all'
+        ? detailed
+        : detailed.filter((s) => s.status === statusFilter);
+    } catch (err) {
+      handleAdminApiError(err);
+    }
   }
 
   async reviewKycSubmission(
     id: string,
     decision: 'approve' | 'reject' | 'request_changes',
     note: string,
-    actor: { id: string; name: string; role: AdminRole }
+    _actor: { id: string; name: string; role: AdminRole }
   ): Promise<KycSubmission> {
-    const idx = this.kycQueue.findIndex((k) => k.id === id);
-    if (idx === -1) throw new Error('Submission not found');
-
-    const sub = this.kycQueue[idx];
-    const statusMap: Record<string, KycSubmission['status']> = {
-      approve: 'verified',
-      reject: 'rejected',
-      request_changes: 'needs_changes'
-    };
-
-    const newStatus = statusMap[decision];
-    const timestamp = new Date().toISOString();
-
-    const updatedSub: KycSubmission = {
-      ...sub,
-      status: newStatus,
-      reviewedBy: actor.name,
-      reviewedAt: timestamp,
-      decisionReason: note,
-      auditTrail: [
-        ...sub.auditTrail,
-        {
-          id: `at-${Date.now()}`,
-          action: `DECISION_${decision.toUpperCase()}`,
-          actor: actor.name,
-          timestamp,
-          note
-        }
-      ]
-    };
-    this.kycQueue[idx] = updatedSub;
-
-    // Automatically update the agency's verification status
-    const agIdx = this.agencies.findIndex((a) => a.id === sub.agencyId);
-    if (agIdx !== -1) {
-      this.agencies[agIdx].status = decision === 'approve' ? 'verified' : (decision === 'reject' ? 'rejected' : 'pending');
+    try {
+      if (decision === 'approve') {
+        const res = await adminApiClient.admin.kyc.approve(id, { admin_notes: note });
+        return mapSubmission(res.data || { id, status: 'approved' });
+      }
+      if (decision === 'reject') {
+        const res = await adminApiClient.admin.kyc.reject(id, { reason: note, admin_notes: note });
+        return mapSubmission(res.data || { id, status: 'rejected' });
+      }
+      const res = await adminApiClient.admin.kyc.requestChanges(id, {
+        requested_changes: [note],
+        admin_notes: note,
+      });
+      return mapSubmission(res.data || { id, status: 'changes_requested' });
+    } catch (err) {
+      handleAdminApiError(err);
     }
-
-    this.logAudit({
-      actorId: actor.id,
-      actorName: actor.name,
-      actorRole: actor.role,
-      action: `KYC_${decision.toUpperCase()}`,
-      module: 'KYC',
-      entityType: 'KycSubmission',
-      entityId: id,
-      details: {
-        agencyId: sub.agencyId,
-        agencyName: sub.agencyName,
-        decision,
-        note
-      },
-      ipAddress: '103.145.118.24',
-      userAgent: navigator.userAgent
-    });
-
-    return updatedSub;
   }
 
   // 4. Tenant Management: Hotels
   async getHotels(statusFilter = 'all', search = ''): Promise<TenantHotel[]> {
-    await new Promise((r) => setTimeout(r, 150));
-    return this.hotels.filter((h) => {
-      const matchStatus = statusFilter === 'all' || h.status === statusFilter;
-      const matchSearch = !search ||
-        h.name.toLowerCase().includes(search.toLowerCase()) ||
-        h.city.toLowerCase().includes(search.toLowerCase()) ||
-        h.contactPerson.toLowerCase().includes(search.toLowerCase());
-      return matchStatus && matchSearch;
-    });
+    try {
+      const res = await adminApiClient.admin.listHotels({
+        status: statusFilter !== 'all' ? statusFilter : undefined,
+        search: search || undefined,
+      });
+      return (res.data || []).map((h: any) => ({
+        id: String(h.id),
+        name: h.name,
+        city: h.city,
+        address: h.address || h.city,
+        starRating: Number(h.star_rating || 0),
+        roomsCount: Number(h.rooms_count || 0),
+        status: (h.status || 'verified') as HotelStatus,
+        contactPerson: h.contact_person || 'Property Manager',
+        contactEmail: h.contact_email || '',
+        contactPhone: h.contact_phone || '',
+        commissionRate: Number(h.commission_rate || 0),
+        totalBookings: Number(h.total_bookings || 0),
+        totalGmvBDT: Number(h.total_gmv_bdt || 0),
+        createdAt: h.created_at,
+        updatedAt: h.updated_at,
+      }));
+    } catch (err) {
+      handleAdminApiError(err);
+    }
   }
 
   async updateHotelStatus(
     id: string,
     status: HotelStatus,
-    actor: { id: string; name: string; role: AdminRole },
+    _actor: { id: string; name: string; role: AdminRole },
     reason: string
-  ): Promise<TenantHotel> {
-    const idx = this.hotels.findIndex((h) => h.id === id);
-    if (idx === -1) throw new Error('Hotel not found');
-
-    const prev = this.hotels[idx];
-    const updated: TenantHotel = {
-      ...prev,
-      status,
-      updatedAt: new Date().toISOString()
-    };
-    this.hotels[idx] = updated;
-
-    this.logAudit({
-      actorId: actor.id,
-      actorName: actor.name,
-      actorRole: actor.role,
-      action: `HOTEL_STATUS_${status.toUpperCase()}`,
-      module: 'HOTEL',
-      entityType: 'TenantHotel',
-      entityId: id,
-      details: {
-        hotelName: prev.name,
-        fromStatus: prev.status,
-        toStatus: status,
-        reason
-      },
-      ipAddress: '103.145.118.24',
-      userAgent: navigator.userAgent
-    });
-
-    return updated;
+  ): Promise<{ id: string; status: string }> {
+    try {
+      const res = await adminApiClient.admin.updateHotelStatus(id, { status, reason });
+      return res.data || { id, status };
+    } catch (err) {
+      handleAdminApiError(err);
+    }
   }
 
-  // 5. Booking & Payment Oversight: Transactions
+  // 5. Booking & Payment Oversight: Transactions & Gateways
   async getTransactions(
     statusFilter = 'all',
     gatewayFilter = 'all',
     search = ''
   ): Promise<PaymentTransaction[]> {
-    await new Promise((r) => setTimeout(r, 150));
-    return this.transactions.filter((t) => {
-      const matchStatus = statusFilter === 'all' || t.status === statusFilter;
-      const matchGateway = gatewayFilter === 'all' || t.gateway === gatewayFilter;
-      const matchSearch = !search ||
-        t.orderId.toLowerCase().includes(search.toLowerCase()) ||
-        t.bookingRef.toLowerCase().includes(search.toLowerCase()) ||
-        t.customerName.toLowerCase().includes(search.toLowerCase()) ||
-        t.customerEmail.toLowerCase().includes(search.toLowerCase()) ||
-        t.gatewayTransactionId.toLowerCase().includes(search.toLowerCase());
-      return matchStatus && matchGateway && matchSearch;
-    });
+    try {
+      const res = await adminApiClient.admin.listTransactions({
+        status: statusFilter !== 'all' ? statusFilter : undefined,
+        gateway: gatewayFilter !== 'all' ? gatewayFilter : undefined,
+        search: search || undefined,
+      });
+      return (res.data || []).map((t: any) => ({
+        id: String(t.id),
+        orderId: t.order_id,
+        bookingRef: t.booking_ref,
+        customerName: t.customer_name,
+        customerEmail: t.customer_email || '',
+        serviceType: (t.service_type || 'hotel') as PaymentTransaction['serviceType'],
+        amountBDT: Number(t.amount_bdt || 0),
+        amountUSD: Number(t.amount_usd || 0),
+        gateway: (t.gateway || 'stripe') as PaymentGatewayId,
+        gatewayTransactionId: t.gateway_transaction_id,
+        status: (t.status || 'pending') as PaymentStatus,
+        reconciled: Boolean(t.reconciled),
+        reconciledAt: t.reconciled_at || undefined,
+        createdAt: t.created_at,
+      }));
+    } catch (err) {
+      handleAdminApiError(err);
+    }
   }
 
   async reconcileTransaction(
     id: string,
-    actor: { id: string; name: string; role: AdminRole }
-  ): Promise<PaymentTransaction> {
-    const idx = this.transactions.findIndex((t) => t.id === id);
-    if (idx === -1) throw new Error('Transaction not found');
-
-    const t = this.transactions[idx];
-    const updated: PaymentTransaction = {
-      ...t,
-      reconciled: true,
-      reconciledAt: new Date().toISOString(),
-      reconciledBy: actor.name
-    };
-    this.transactions[idx] = updated;
-
-    this.logAudit({
-      actorId: actor.id,
-      actorName: actor.name,
-      actorRole: actor.role,
-      action: 'TRANSACTION_RECONCILED',
-      module: 'PAYMENT',
-      entityType: 'PaymentTransaction',
-      entityId: id,
-      details: {
-        orderId: t.orderId,
-        amountBDT: t.amountBDT,
-        gateway: t.gateway,
-        gatewayTxnId: t.gatewayTransactionId
-      },
-      ipAddress: '103.145.118.24',
-      userAgent: navigator.userAgent
-    });
-
-    return updated;
+    _actor: { id: string; name: string; role: AdminRole }
+  ): Promise<{ id: string; reconciled: boolean; reconciled_at: string }> {
+    try {
+      const res = await adminApiClient.admin.reconcileTransaction(id);
+      return res.data || { id, reconciled: true, reconciled_at: new Date().toISOString() };
+    } catch (err) {
+      handleAdminApiError(err);
+    }
   }
 
-  // 6. Gateways
   async getGateways(): Promise<GatewayHealthStatus[]> {
-    await new Promise((r) => setTimeout(r, 100));
-    return [...this.gateways];
+    try {
+      const res = await adminApiClient.admin.listGateways();
+      return (res.data || []).map((g: any) => ({
+        gateway: g.gateway as PaymentGatewayId,
+        label: g.label,
+        status: g.status || 'operational',
+        uptime24h: Number(g.uptime_24h || 0),
+        latencyMs: Number(g.latency_ms || 0),
+        successRate: Number(g.success_rate || 0),
+        lastPingAt: g.last_ping_at || new Date().toISOString(),
+        activeDisputes: Number(g.active_disputes || 0),
+      }));
+    } catch (err) {
+      handleAdminApiError(err);
+    }
   }
 
-  // 7. Refunds & Disputes
+  // 6. Refunds & Disputes
   async getRefunds(statusFilter = 'all', search = ''): Promise<RefundRequest[]> {
-    await new Promise((r) => setTimeout(r, 150));
-    return this.refunds.filter((ref) => {
-      const matchStatus = statusFilter === 'all' || ref.status === statusFilter;
-      const matchSearch = !search ||
-        ref.id.toLowerCase().includes(search.toLowerCase()) ||
-        ref.bookingId.toLowerCase().includes(search.toLowerCase()) ||
-        ref.orderId.toLowerCase().includes(search.toLowerCase()) ||
-        ref.customerName.toLowerCase().includes(search.toLowerCase()) ||
-        ref.reasonDetail.toLowerCase().includes(search.toLowerCase());
-      return matchStatus && matchSearch;
-    });
+    try {
+      const res = await adminApiClient.admin.listRefunds({
+        status: statusFilter !== 'all' ? statusFilter : undefined,
+        search: search || undefined,
+      });
+      return (res.data || []).map((r: any) => ({
+        id: String(r.id),
+        bookingId: String(r.booking_id),
+        orderId: String(r.order_id),
+        customerName: r.customer_name,
+        customerEmail: r.customer_email || '',
+        customerPhone: r.customer_phone || '',
+        serviceType: (r.service_type || 'hotel') as RefundRequest['serviceType'],
+        originalAmountBDT: Number(r.original_amount_bdt || 0),
+        refundAmountBDT: Number(r.refund_amount_bdt || 0),
+        reasonCategory: (r.reason_category || 'other') as RefundRequest['reasonCategory'],
+        reasonDetail: r.reason_detail || '',
+        requestedAt: r.requested_at,
+        status: (r.status || 'requested') as RefundStatus,
+        slaExpiresAt: r.sla_expires_at,
+        reviewedAt: r.reviewed_at || undefined,
+        decisionNote: r.decision_note || undefined,
+        refundMethod: r.refund_method || undefined,
+      }));
+    } catch (err) {
+      handleAdminApiError(err);
+    }
   }
 
   async processRefundDecision(
     id: string,
     decision: 'approve' | 'reject' | 'hold',
     note: string,
-    actor: { id: string; name: string; role: AdminRole }
-  ): Promise<RefundRequest> {
-    const idx = this.refunds.findIndex((r) => r.id === id);
-    if (idx === -1) throw new Error('Refund request not found');
-
-    const r = this.refunds[idx];
-    const statusMap: Record<string, RefundStatus> = {
-      approve: 'approved',
-      reject: 'rejected',
-      hold: 'on_hold'
-    };
-
-    const updated: RefundRequest = {
-      ...r,
-      status: statusMap[decision],
-      reviewedBy: actor.name,
-      reviewedAt: new Date().toISOString(),
-      decisionNote: note
-    };
-    this.refunds[idx] = updated;
-
-    this.logAudit({
-      actorId: actor.id,
-      actorName: actor.name,
-      actorRole: actor.role,
-      action: `REFUND_${decision.toUpperCase()}`,
-      module: 'REFUND',
-      entityType: 'RefundRequest',
-      entityId: id,
-      details: {
-        bookingId: r.bookingId,
-        amountBDT: r.refundAmountBDT,
-        customerName: r.customerName,
-        decision,
-        note
-      },
-      ipAddress: '103.145.118.24',
-      userAgent: navigator.userAgent
-    });
-
-    return updated;
+    _actor: { id: string; name: string; role: AdminRole }
+  ): Promise<{ id: string; status: string }> {
+    try {
+      const res = await adminApiClient.admin.processRefundDecision(id, {
+        action: decision,
+        note,
+      });
+      return res.data || { id, status: decision };
+    } catch (err) {
+      handleAdminApiError(err);
+    }
   }
 
-  // 8. RBAC: Admin Users
+  // 7. RBAC & Immutable Audit Logs
   async getAdminUsers(): Promise<AdminUser[]> {
-    await new Promise((r) => setTimeout(r, 120));
-    return [...this.adminUsers];
+    try {
+      const res = await adminApiClient.admin.listRbacUsers();
+      return (res.data || []).map((u: any) => ({
+        id: String(u.id),
+        name: u.name,
+        email: u.email,
+        role: (u.role === 'admin' ? 'ops_admin' : u.role) as AdminRole,
+        department: u.department || 'Platform Operations',
+        lastLogin: u.last_login,
+        isActive: Boolean(u.is_active),
+        permissions: u.permissions || [],
+      }));
+    } catch (err) {
+      handleAdminApiError(err);
+    }
   }
 
   async updateAdminRole(
     userId: string,
     newRole: AdminRole,
-    actor: { id: string; name: string; role: AdminRole }
-  ): Promise<AdminUser> {
-    const idx = this.adminUsers.findIndex((u) => u.id === userId);
-    if (idx === -1) throw new Error('Admin user not found');
-
-    const prev = this.adminUsers[idx];
-    const updated: AdminUser = {
-      ...prev,
-      role: newRole
-    };
-    this.adminUsers[idx] = updated;
-
-    this.logAudit({
-      actorId: actor.id,
-      actorName: actor.name,
-      actorRole: actor.role,
-      action: 'ADMIN_ROLE_UPDATED',
-      module: 'RBAC',
-      entityType: 'AdminUser',
-      entityId: userId,
-      details: {
-        targetUser: prev.email,
-        fromRole: prev.role,
-        toRole: newRole
-      },
-      ipAddress: '103.145.118.24',
-      userAgent: navigator.userAgent
-    });
-
-    return updated;
+    _actor: { id: string; name: string; role: AdminRole }
+  ): Promise<{ id: string; role: string; status: string }> {
+    try {
+      const res = await adminApiClient.admin.updateRbacUser(userId, { role: newRole });
+      return res.data || { id: userId, role: newRole, status: 'active' };
+    } catch (err) {
+      handleAdminApiError(err);
+    }
   }
 
   async createAdminUser(
-    data: { name: string; email: string; role: AdminRole; department: string },
-    actor: { id: string; name: string; role: AdminRole }
+    _data: { name: string; email: string; role: AdminRole; department: string },
+    _actor: { id: string; name: string; role: AdminRole }
   ): Promise<AdminUser> {
-    const newUser: AdminUser = {
-      id: `usr-${Date.now()}`,
-      name: data.name,
-      email: data.email,
-      role: data.role,
-      department: data.department,
-      lastLogin: 'Never',
-      isActive: true,
-      permissions: []
-    };
-    this.adminUsers.push(newUser);
-
-    this.logAudit({
-      actorId: actor.id,
-      actorName: actor.name,
-      actorRole: actor.role,
-      action: 'ADMIN_USER_CREATED',
-      module: 'RBAC',
-      entityType: 'AdminUser',
-      entityId: newUser.id,
-      details: {
-        createdEmail: data.email,
-        assignedRole: data.role
-      },
-      ipAddress: '103.145.118.24',
-      userAgent: navigator.userAgent
-    });
-
-    return newUser;
+    throw new Error(
+      'New administrator identities must be provisioned via Supabase Auth Identity Directory first before assigning RBAC roles.'
+    );
   }
 
-  // 9. RBAC: Audit Logs
   async getAuditLogs(moduleFilter = 'ALL', search = ''): Promise<AuditLogEntry[]> {
-    await new Promise((r) => setTimeout(r, 120));
-    return this.auditLogs.filter((l) => {
-      const matchModule = moduleFilter === 'ALL' || l.module === moduleFilter;
-      const matchSearch = !search ||
-        l.actorName.toLowerCase().includes(search.toLowerCase()) ||
-        l.action.toLowerCase().includes(search.toLowerCase()) ||
-        l.entityId.toLowerCase().includes(search.toLowerCase()) ||
-        l.entityId.toLowerCase().includes(search.toLowerCase());
-      return matchModule && matchSearch;
-    });
+    try {
+      const res = await adminApiClient.admin.listAuditLogs({
+        module: moduleFilter !== 'ALL' ? moduleFilter : undefined,
+        search: search || undefined,
+      });
+      return (res.data || []).map((l: any) => ({
+        id: String(l.id),
+        actorId: String(l.actor_id),
+        actorName: l.actor_name,
+        actorRole: (l.actor_role === 'admin' ? 'ops_admin' : l.actor_role) as AdminRole,
+        action: l.action,
+        module: l.module,
+        entityType: l.entity_type,
+        entityId: l.entity_id,
+        details: l.details || {},
+        ipAddress: l.ip_address || 'unknown',
+        userAgent: l.user_agent || 'unknown',
+        integrityHash: l.integrity_hash || undefined,
+        timestamp: l.timestamp,
+      }));
+    } catch (err) {
+      handleAdminApiError(err);
+    }
   }
 
-  // 10. Supplier Monitoring
+  // 8. Supplier Telemetry
   async getSuppliers(category = 'all'): Promise<SupplierHealthMetric[]> {
-    await new Promise((r) => setTimeout(r, 100));
-    return this.suppliers.filter((s) => category === 'all' || s.category === category);
+    try {
+      const res = await adminApiClient.admin.listSuppliers();
+      return (res.data || [])
+        .map((s: any) => ({
+          id: String(s.id),
+          name: s.name,
+          category: s.category as SupplierHealthMetric['category'],
+          endpoint: s.endpoint,
+          status: s.status || 'healthy',
+          latencyMs: Number(s.latency_ms || 0),
+          uptime24h: Number(s.uptime_24h || 0),
+          errorRate24h: Number(s.error_rate_24h || 0),
+          p99LatencyMs: Number(s.p99_latency_ms || 0),
+          lastCheckedAt: s.last_checked_at || new Date().toISOString(),
+          circuitBreakerOpen: Boolean(s.circuit_breaker_open),
+        }))
+        .filter((s) => category === 'all' || s.category === category);
+    } catch (err) {
+      handleAdminApiError(err);
+    }
   }
 
   async toggleCircuitBreaker(
     supplierId: string,
-    actor: { id: string; name: string; role: AdminRole }
-  ): Promise<SupplierHealthMetric> {
-    const idx = this.suppliers.findIndex((s) => s.id === supplierId);
-    if (idx === -1) throw new Error('Supplier not found');
-
-    const s = this.suppliers[idx];
-    const updated: SupplierHealthMetric = {
-      ...s,
-      circuitBreakerOpen: !s.circuitBreakerOpen,
-      status: !s.circuitBreakerOpen ? 'down' : 'healthy'
-    };
-    this.suppliers[idx] = updated;
-
-    this.logAudit({
-      actorId: actor.id,
-      actorName: actor.name,
-      actorRole: actor.role,
-      action: `SUPPLIER_CIRCUIT_BREAKER_${updated.circuitBreakerOpen ? 'TRIPPED' : 'RESET'}`,
-      module: 'SUPPLIER',
-      entityType: 'SupplierHealthMetric',
-      entityId: supplierId,
-      details: {
-        supplierName: s.name,
-        endpoint: s.endpoint,
-        circuitBreakerOpen: updated.circuitBreakerOpen
-      },
-      ipAddress: '103.145.118.24',
-      userAgent: navigator.userAgent
-    });
-
-    return updated;
+    _actor: { id: string; name: string; role: AdminRole }
+  ): Promise<{ id: string; name?: string; circuitBreakerOpen: boolean; status: string }> {
+    try {
+      const res = await adminApiClient.admin.toggleSupplierCircuitBreaker(supplierId);
+      const d = res.data || { id: supplierId, circuit_breaker_open: true, status: 'down' };
+      return {
+        id: d.id,
+        circuitBreakerOpen: Boolean(d.circuit_breaker_open),
+        status: d.status,
+      };
+    } catch (err) {
+      handleAdminApiError(err);
+    }
   }
 
-  // ==========================================
-  // REALTIME BACKEND ADMIN INTEGRATIONS
-  // ==========================================
-
-  async fetchLivePayoutBatches(params?: { status?: string }) {
+  // 9. Payout Batches & Pending Marketplace Providers
+  async fetchLivePayoutBatches(params?: { status?: string; page?: number; page_size?: number }) {
     try {
-      const res = await adminApiClient.admin.getPayoutBatches(params);
-      return res.data;
+      return await adminApiClient.admin.getPayoutBatches(params);
     } catch (err) {
-      console.warn('Realtime admin payout batches unavailable, using local ledger:', err);
-      return null;
+      handleAdminApiError(err);
     }
   }
 
@@ -540,8 +521,7 @@ class AdminDataStore {
       const res = await adminApiClient.admin.approvePayoutBatch(batchId);
       return res.data;
     } catch (err) {
-      console.warn('Realtime payout batch approval unavailable, updating local ledger:', err);
-      return null;
+      handleAdminApiError(err);
     }
   }
 
@@ -550,10 +530,9 @@ class AdminDataStore {
       const res = await adminApiClient.admin.getPendingProviders();
       return res.data;
     } catch (err) {
-      console.warn('Realtime marketplace provider queue unavailable, using local store:', err);
-      return null;
+      handleAdminApiError(err);
     }
   }
 }
 
-export const adminService = new AdminDataStore();
+export const adminService = new LiveAdminService();

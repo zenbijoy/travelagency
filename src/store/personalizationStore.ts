@@ -100,6 +100,13 @@ export interface PreferenceUpdatePayload {
   quiet_hours_end?: string;
   timezone?: string;
   frequency_cap_marketing_per_day?: number;
+  auto_trip_reminders?: boolean;
+  auto_checkin_reminders?: boolean;
+  auto_price_drop_alerts?: boolean;
+  auto_abandoned_search?: boolean;
+  auto_weather_alerts?: boolean;
+  auto_digest_enabled?: boolean;
+  auto_reminder_offsets_minutes?: number[];
   extra_preferences?: Record<string, any>;
 }
 

@@ -1,13 +1,11 @@
 import React from 'react';
-import { 
-  Bell, 
-  Search, 
-  UserCheck, 
-  PlusCircle, 
+import {
+  PlusCircle,
   RefreshCw,
-  Sparkles,
-  Calendar
+  Calendar,
+  LogOut,
 } from 'lucide-react';
+import { useHotelAuth } from '../../context/HotelAuthContext';
 
 interface HeaderProps {
   onQuickCheckIn: () => void;
@@ -22,6 +20,7 @@ export const Header: React.FC<HeaderProps> = ({
   isRefreshing = false,
   occupancyRate,
 }) => {
+  const { user, logout } = useHotelAuth();
   const todayStr = new Intl.DateTimeFormat('en-US', {
     weekday: 'short',
     month: 'short',
@@ -65,17 +64,22 @@ export const Header: React.FC<HeaderProps> = ({
           <span>Quick Check-In</span>
         </button>
 
-        {/* Profile Avatar */}
+        {/* Profile & Logout */}
         <div className="flex items-center gap-2.5 pl-3 border-l border-slate-800">
-          <img
-            src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80"
-            alt="Front Desk Avatar"
-            className="w-8 h-8 rounded-full border border-slate-700 object-cover"
-          />
-          <div className="hidden md:block text-left">
-            <p className="text-xs font-bold text-white leading-tight">Front Desk Manager</p>
-            <p className="text-[10px] text-emerald-400 leading-tight">Sea Pearl Cox's Bazar</p>
+          <div className="w-8 h-8 rounded-full border border-slate-700 bg-emerald-500/20 text-emerald-300 flex items-center justify-center text-xs font-bold">
+            {(user?.name || 'H').charAt(0).toUpperCase()}
           </div>
+          <div className="hidden md:block text-left">
+            <p className="text-xs font-bold text-white leading-tight">{user?.name || 'Hotel Staff'}</p>
+            <p className="text-[10px] text-emerald-400 leading-tight">{user?.hotelName || 'Verified Property'}</p>
+          </div>
+          <button
+            onClick={logout}
+            title="Sign Out"
+            className="ml-1 p-2 text-slate-400 hover:text-rose-400 rounded-lg hover:bg-rose-500/10 border border-slate-800 transition-colors"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
         </div>
       </div>
     </header>

@@ -56,7 +56,21 @@ async def test_atomic_booking_creation_and_state_transition(
     db_session.add(hotel)
     await db_session.commit()
 
+    quote_resp = await client.post(
+        "/api/v1/bookings/quotes",
+        json={
+            "product_type": "hotel",
+            "product_id": str(hotel.id),
+            "room_id": str(room.id),
+            "quantity": 1,
+        },
+        headers={"Authorization": f"Bearer {token}", "X-Tenant-Id": str(tenant.id)},
+    )
+    assert quote_resp.status_code == 201, quote_resp.text
+    quote_id = quote_resp.json()["data"]["quote_id"]
+
     booking_payload = {
+        "quote_id": quote_id,
         "product_type": "hotel",
         "destination_city": "Cox's Bazar",
         "number_of_guests": 2,
@@ -66,7 +80,6 @@ async def test_atomic_booking_creation_and_state_transition(
                 "product_id": str(room.id),
                 "product_name": "Ocean Suite",
                 "quantity": 1,
-                "unit_price": 6000.0,
             }
         ],
         "passengers": [
@@ -172,7 +185,20 @@ async def test_flight_seat_double_booking_prevention(
     db_session.add(flight)
     await db_session.commit()
 
-    payload = {
+    q1 = await client.post(
+        "/api/v1/bookings/quotes",
+        json={"product_type": "flight", "product_id": str(flight.id), "quantity": 1},
+        headers={"Authorization": f"Bearer {token1}", "X-Tenant-Id": str(tenant.id)},
+    )
+    assert q1.status_code == 201, q1.text
+    q2 = await client.post(
+        "/api/v1/bookings/quotes",
+        json={"product_type": "flight", "product_id": str(flight.id), "quantity": 1},
+        headers={"Authorization": f"Bearer {token2}", "X-Tenant-Id": str(tenant.id)},
+    )
+    assert q2.status_code == 201, q2.text
+
+    base_payload = {
         "product_type": "flight",
         "destination_city": "Jashore",
         "origin_city": "Dhaka",
@@ -183,7 +209,6 @@ async def test_flight_seat_double_booking_prevention(
                 "product_id": str(flight.id),
                 "product_name": "Flight VQ-901",
                 "quantity": 1,
-                "unit_price": 3500.0,
             }
         ],
         "passengers": [
@@ -198,7 +223,7 @@ async def test_flight_seat_double_booking_prevention(
     # First traveler books seat 1A
     resp1 = await client.post(
         "/api/v1/bookings",
-        json=payload,
+        json={**base_payload, "quote_id": q1.json()["data"]["quote_id"]},
         headers={"Authorization": f"Bearer {token1}", "X-Tenant-Id": str(tenant.id)},
     )
     assert resp1.status_code == 201
@@ -206,7 +231,7 @@ async def test_flight_seat_double_booking_prevention(
     # Second traveler attempts to book the same seat 1A -> Conflict
     resp2 = await client.post(
         "/api/v1/bookings",
-        json=payload,
+        json={**base_payload, "quote_id": q2.json()["data"]["quote_id"]},
         headers={"Authorization": f"Bearer {token2}", "X-Tenant-Id": str(tenant.id)},
     )
     assert resp2.status_code == 409

@@ -8,7 +8,12 @@ type Props = {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { id } = await params;
-  const hotel = await getHotelById(id);
+  let hotel;
+  try {
+    hotel = await getHotelById(id);
+  } catch {
+    return { title: 'Hotel details unavailable | ShopnoJatra', robots: { index: false } };
+  }
   if (!hotel) {
     return { title: 'Hotel unavailable | ShopnoJatra', robots: { index: false } };
   }

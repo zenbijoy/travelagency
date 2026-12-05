@@ -5,7 +5,7 @@ AI Travel Concierge, Itinerary, and Conversation Models.
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
-from sqlalchemy import DateTime, Integer, Numeric, String, Text
+from sqlalchemy import Boolean, DateTime, Integer, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import JSON
 
@@ -23,12 +23,18 @@ class TripPlan(Base, TimestampMixin, UUIDMixin):
     start_date: Mapped[Optional[str]] = mapped_column(Text)
     end_date: Mapped[Optional[str]] = mapped_column(Text)
     duration_days: Mapped[int] = mapped_column(Integer, default=3)
+    travelers_count: Mapped[int] = mapped_column(Integer, default=1)
     budget: Mapped[Optional[float]] = mapped_column(Numeric(12, 2))
     currency: Mapped[str] = mapped_column(Text, default="BDT")
+    travel_style: Mapped[Optional[str]] = mapped_column(Text)
+    accommodation_preference: Mapped[Optional[str]] = mapped_column(Text)
+    transportation_preference: Mapped[Optional[str]] = mapped_column(Text)
     interests: Mapped[Dict[str, Any]] = mapped_column(JSON, default=list)
     itinerary_data: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
     summary: Mapped[Optional[str]] = mapped_column(Text)
-    is_saved: Mapped[bool] = mapped_column(default=True)
+    is_saved: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_public: Mapped[bool] = mapped_column(Boolean, default=False)
+    share_token: Mapped[Optional[str]] = mapped_column(Text, unique=True, index=True)
 
 
 class AiConversation(Base, TimestampMixin, UUIDMixin):

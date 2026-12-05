@@ -354,6 +354,8 @@ class SurgePricingService:
         Generates a cryptographic HMAC-SHA256 signature to guarantee quote integrity.
         Prevents client tampering with locked prices.
         """
+        if not settings.SECRET_KEY:
+            raise RuntimeError("SECRET_KEY is not configured in settings.")
         secret = settings.SECRET_KEY.encode("utf-8")
         payload = f"{quote_id}:{product_id}:{final_price:.2f}:{expires_at_iso}".encode("utf-8")
         return hmac.new(secret, payload, hashlib.sha256).hexdigest()

@@ -2,26 +2,28 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { PlaneIcon, HotelIcon, CompassIcon, SparklesIcon, CalendarIcon, MapPinIcon, SearchIcon } from './icons';
+import { PlaneIcon, HotelIcon, CompassIcon, CalendarIcon, MapPinIcon, SearchIcon } from './icons';
 
 export function HeroSearch() {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<'flights' | 'hotels' | 'tours' | 'holidays'>('flights');
+  const [activeTab, setActiveTab] = useState<'flights' | 'hotels' | 'tours'>('flights');
 
   // Flight form state
-  const [origin, setOrigin] = useState('DAC');
-  const [destination, setDestination] = useState('CXB');
-  const [departureDate, setDepartureDate] = useState('2026-12-01');
+  const today = new Date().toISOString().slice(0, 10);
+  const [origin, setOrigin] = useState('');
+  const [destination, setDestination] = useState('');
+  const [departureDate, setDepartureDate] = useState(today);
   const [cabinClass, setCabinClass] = useState('economy');
 
   // Hotel form state
-  const [hotelCity, setHotelCity] = useState("Cox's Bazar");
-  const [checkIn, setCheckIn] = useState('2026-12-05');
-  const [checkOut, setCheckOut] = useState('2026-12-08');
+  const [hotelCity, setHotelCity] = useState('');
+  const [checkIn, setCheckIn] = useState(today);
+  const [checkOut, setCheckOut] = useState('');
   const [guests, setGuests] = useState('2');
+  const [rooms, setRooms] = useState('1');
 
   // Tour form state
-  const [tourDest, setTourDest] = useState('sajek-valley');
+  const [tourDest, setTourDest] = useState('');
 
   const handleFlightSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -30,7 +32,7 @@ export function HeroSearch() {
 
   const handleHotelSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    router.push(`/hotels?city=${encodeURIComponent(hotelCity)}&checkIn=${checkIn}&checkOut=${checkOut}&guests=${guests}`);
+    router.push(`/hotels?city=${encodeURIComponent(hotelCity)}&checkIn=${checkIn}&checkOut=${checkOut}&guests=${guests}&rooms=${rooms}`);
   };
 
   const handleTourSearch = (e: React.FormEvent) => {
@@ -44,6 +46,8 @@ export function HeroSearch() {
       <div className="flex border-b border-slate-200 pb-3 dark:border-slate-800">
         <div className="flex w-full gap-2 overflow-x-auto">
           <button
+            type="button"
+            aria-pressed={activeTab === 'flights'}
             onClick={() => setActiveTab('flights')}
             className={`flex items-center gap-2.5 rounded-xl px-5 py-3 text-sm font-bold transition-all ${
               activeTab === 'flights'
@@ -56,6 +60,8 @@ export function HeroSearch() {
           </button>
 
           <button
+            type="button"
+            aria-pressed={activeTab === 'hotels'}
             onClick={() => setActiveTab('hotels')}
             className={`flex items-center gap-2.5 rounded-xl px-5 py-3 text-sm font-bold transition-all ${
               activeTab === 'hotels'
@@ -68,6 +74,8 @@ export function HeroSearch() {
           </button>
 
           <button
+            type="button"
+            aria-pressed={activeTab === 'tours'}
             onClick={() => setActiveTab('tours')}
             className={`flex items-center gap-2.5 rounded-xl px-5 py-3 text-sm font-bold transition-all ${
               activeTab === 'tours'
@@ -79,17 +87,6 @@ export function HeroSearch() {
             <span>Tours</span>
           </button>
 
-          <button
-            onClick={() => setActiveTab('holidays')}
-            className={`flex items-center gap-2.5 rounded-xl px-5 py-3 text-sm font-bold transition-all ${
-              activeTab === 'holidays'
-                ? 'bg-navy-900 text-white shadow-md dark:bg-gold-500 dark:text-navy-950'
-                : 'text-slate-600 hover:bg-slate-100 hover:text-navy-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white'
-            }`}
-          >
-            <SparklesIcon className="h-5 w-5" />
-            <span>Holiday Packages</span>
-          </button>
         </div>
       </div>
 
@@ -100,14 +97,17 @@ export function HeroSearch() {
           <form onSubmit={handleFlightSearch}>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 dark:border-slate-700 dark:bg-slate-800/60">
-                <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400">Origin Airport</label>
+                <label htmlFor="flight-origin" className="block text-xs font-semibold text-slate-500 dark:text-slate-400">Origin Airport</label>
                 <div className="mt-1 flex items-center gap-2">
                   <MapPinIcon className="h-4 w-4 text-slate-400" />
                   <select
                     value={origin}
+                    id="flight-origin"
+                    required
                     onChange={(e) => setOrigin(e.target.value)}
                     className="w-full bg-transparent font-bold text-navy-900 focus:outline-none dark:text-white"
                   >
+                    <option value="" disabled>Select origin</option>
                     <option value="DAC">Dhaka (DAC)</option>
                     <option value="CGP">Chattogram (CGP)</option>
                     <option value="CXB">Cox’s Bazar (CXB)</option>
@@ -119,14 +119,17 @@ export function HeroSearch() {
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 dark:border-slate-700 dark:bg-slate-800/60">
-                <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400">Destination</label>
+                <label htmlFor="flight-destination" className="block text-xs font-semibold text-slate-500 dark:text-slate-400">Destination</label>
                 <div className="mt-1 flex items-center gap-2">
                   <MapPinIcon className="h-4 w-4 text-slate-400" />
                   <select
                     value={destination}
+                    id="flight-destination"
+                    required
                     onChange={(e) => setDestination(e.target.value)}
                     className="w-full bg-transparent font-bold text-navy-900 focus:outline-none dark:text-white"
                   >
+                    <option value="" disabled>Select destination</option>
                     <option value="CXB">Cox’s Bazar (CXB)</option>
                     <option value="DAC">Dhaka (DAC)</option>
                     <option value="CGP">Chattogram (CGP)</option>
@@ -138,11 +141,13 @@ export function HeroSearch() {
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 dark:border-slate-700 dark:bg-slate-800/60">
-                <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400">Departure Date</label>
+                <label htmlFor="flight-date" className="block text-xs font-semibold text-slate-500 dark:text-slate-400">Departure Date</label>
                 <div className="mt-1 flex items-center gap-2">
                   <CalendarIcon className="h-4 w-4 text-slate-400" />
                   <input
                     type="date"
+                    id="flight-date"
+                    min={today}
                     value={departureDate}
                     onChange={(e) => setDepartureDate(e.target.value)}
                     className="w-full bg-transparent font-bold text-navy-900 focus:outline-none dark:text-white"
@@ -151,9 +156,10 @@ export function HeroSearch() {
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 dark:border-slate-700 dark:bg-slate-800/60">
-                <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400">Class & Travelers</label>
+                <label htmlFor="flight-cabin" className="block text-xs font-semibold text-slate-500 dark:text-slate-400">Class & Travelers</label>
                 <select
                   value={cabinClass}
+                  id="flight-cabin"
                   onChange={(e) => setCabinClass(e.target.value)}
                   className="mt-1 w-full bg-transparent font-bold text-navy-900 focus:outline-none dark:text-white"
                 >
@@ -184,9 +190,11 @@ export function HeroSearch() {
           <form onSubmit={handleHotelSearch}>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 dark:border-slate-700 dark:bg-slate-800/60">
-                <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400">City or Resort</label>
+                <label htmlFor="hotel-city" className="block text-xs font-semibold text-slate-500 dark:text-slate-400">City or Resort</label>
                 <input
                   type="text"
+                  id="hotel-city"
+                  required
                   value={hotelCity}
                   onChange={(e) => setHotelCity(e.target.value)}
                   placeholder="e.g. Cox's Bazar, Sreemangal"
@@ -195,9 +203,12 @@ export function HeroSearch() {
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 dark:border-slate-700 dark:bg-slate-800/60">
-                <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400">Check-in</label>
+                <label htmlFor="hotel-checkin" className="block text-xs font-semibold text-slate-500 dark:text-slate-400">Check-in</label>
                 <input
                   type="date"
+                  id="hotel-checkin"
+                  required
+                  min={today}
                   value={checkIn}
                   onChange={(e) => setCheckIn(e.target.value)}
                   className="mt-1 w-full bg-transparent font-bold text-navy-900 focus:outline-none dark:text-white"
@@ -205,9 +216,12 @@ export function HeroSearch() {
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 dark:border-slate-700 dark:bg-slate-800/60">
-                <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400">Check-out</label>
+                <label htmlFor="hotel-checkout" className="block text-xs font-semibold text-slate-500 dark:text-slate-400">Check-out</label>
                 <input
                   type="date"
+                  id="hotel-checkout"
+                  required
+                  min={checkIn || today}
                   value={checkOut}
                   onChange={(e) => setCheckOut(e.target.value)}
                   className="mt-1 w-full bg-transparent font-bold text-navy-900 focus:outline-none dark:text-white"
@@ -215,10 +229,14 @@ export function HeroSearch() {
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 dark:border-slate-700 dark:bg-slate-800/60">
-                <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400">Guests & Rooms</label>
+                <label htmlFor="hotel-guests" className="block text-xs font-semibold text-slate-500 dark:text-slate-400">Guests & Rooms</label>
                 <select
                   value={guests}
-                  onChange={(e) => setGuests(e.target.value)}
+                  id="hotel-guests"
+                  onChange={(e) => {
+                    setGuests(e.target.value);
+                    setRooms(e.target.value === '4' ? '2' : '1');
+                  }}
                   className="mt-1 w-full bg-transparent font-bold text-navy-900 focus:outline-none dark:text-white"
                 >
                   <option value="1">1 Guest, 1 Room</option>
@@ -241,16 +259,19 @@ export function HeroSearch() {
         )}
 
         {/* TOUR SEARCH TAB */}
-        {(activeTab === 'tours' || activeTab === 'holidays') && (
+        {activeTab === 'tours' && (
           <form onSubmit={handleTourSearch}>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 dark:border-slate-700 dark:bg-slate-800/60">
-                <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400">Destination</label>
+                <label htmlFor="tour-destination" className="block text-xs font-semibold text-slate-500 dark:text-slate-400">Destination</label>
                 <select
                   value={tourDest}
+                  id="tour-destination"
+                  required
                   onChange={(e) => setTourDest(e.target.value)}
                   className="mt-1 w-full bg-transparent font-bold text-navy-900 focus:outline-none dark:text-white"
                 >
+                  <option value="" disabled>Select a published destination</option>
                   <option value="sajek-valley">Sajek Valley Kingdom of Clouds</option>
                   <option value="sundarbans">Sundarbans Royal Bengal Safari</option>
                   <option value="saint-martin">Saint Martin Coral Island</option>
@@ -259,25 +280,6 @@ export function HeroSearch() {
                 </select>
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 dark:border-slate-700 dark:bg-slate-800/60">
-                <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400">Duration</label>
-                <select className="mt-1 w-full bg-transparent font-bold text-navy-900 focus:outline-none dark:text-white">
-                  <option>Any Duration</option>
-                  <option>Weekend 2D/1N</option>
-                  <option>Popular 3D/2N</option>
-                  <option>Extended 4D/3N+</option>
-                </select>
-              </div>
-
-              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 dark:border-slate-700 dark:bg-slate-800/60">
-                <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400">Travel Style</label>
-                <select className="mt-1 w-full bg-transparent font-bold text-navy-900 focus:outline-none dark:text-white">
-                  <option>Family Friendly</option>
-                  <option>Adventure & Trekking</option>
-                  <option>Honeymoon & Romantic</option>
-                  <option>Solo & Group Backpacker</option>
-                </select>
-              </div>
             </div>
 
             <div className="mt-5 flex justify-end">

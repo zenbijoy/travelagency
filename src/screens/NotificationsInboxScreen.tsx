@@ -7,6 +7,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -22,6 +23,7 @@ import {
   useNotificationStore,
 } from "../store/notificationStore";
 import { WhySeeingThisModal } from "../components/notifications/WhySeeingThisModal";
+import { ScheduleNotificationModal } from "../components/notifications/ScheduleNotificationModal";
 import { ROUTES } from "../constants/routes";
 import { resolveSafeNotificationRoute } from "../services/navigation/notificationDeepLinkRegistry";
 
@@ -73,41 +75,81 @@ export function NotificationsInboxScreen() {
   const isLoading = useNotificationStore((s) => s.isLoading);
   const selectedCategory = useNotificationStore((s) => s.selectedCategory);
   const unreadOnlyFilter = useNotificationStore((s) => s.unreadOnlyFilter);
+  const archivedOnlyFilter = useNotificationStore((s) => s.archivedOnlyFilter);
+  const searchQuery = useNotificationStore((s) => s.searchQuery);
+  const scheduledNotifications = useNotificationStore((s) => s.scheduledNotifications);
+  const scheduledLoading = useNotificationStore((s) => s.scheduledLoading);
 
   const fetchNotifications = useNotificationStore((s) => s.fetchNotifications);
+  const fetchSummary = useNotificationStore((s) => s.fetchSummary);
   const markAsRead = useNotificationStore((s) => s.markAsRead);
   const markAllAsRead = useNotificationStore((s) => s.markAllAsRead);
   const removeNotification = useNotificationStore((s) => s.removeNotification);
+  const snoozeNotification = useNotificationStore((s) => s.snoozeNotification);
+  const archiveNotification = useNotificationStore((s) => s.archiveNotification);
   const setSelectedCategory = useNotificationStore((s) => s.setSelectedCategory);
   const setUnreadOnlyFilter = useNotificationStore((s) => s.setUnreadOnlyFilter);
+  const setArchivedOnlyFilter = useNotificationStore((s) => s.setArchivedOnlyFilter);
+  const setSearchQuery = useNotificationStore((s) => s.setSearchQuery);
   const recordInteraction = useNotificationStore((s) => s.recordInteraction);
+  const fetchScheduledNotifications = useNotificationStore((s) => s.fetchScheduledNotifications);
+  const createScheduledNotification = useNotificationStore((s) => s.createScheduledNotification);
+  const pauseScheduledNotification = useNotificationStore((s) => s.pauseScheduledNotification);
+  const resumeScheduledNotification = useNotificationStore((s) => s.resumeScheduledNotification);
+  const triggerScheduledNotificationNow = useNotificationStore((s) => s.triggerScheduledNotificationNow);
+  const deleteScheduledNotification = useNotificationStore((s) => s.deleteScheduledNotification);
+  const syncAutomaticReminders = useNotificationStore((s) => s.syncAutomaticReminders);
+  const sendTestNotification = useNotificationStore((s) => s.sendTestNotification);
 
   const [refreshing, setRefreshing] = useState(false);
   const [whyTarget, setWhyTarget] = useState<AppNotification | null>(null);
+  const [viewMode, setViewMode] = useState<"inbox" | "scheduled">("inbox");
+  const [showScheduleModal, setShowScheduleModal] = useState(false);
+  const [statusToast, setStatusToast] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setStatusToast(msg);
+    setTimeout(() => setStatusToast(null), 3500);
+  };
 
   useEffect(() => {
     if (userId) {
       fetchNotifications(userId, {
         unreadOnly: unreadOnlyFilter,
         category: selectedCategory,
+        archivedOnly: archivedOnlyFilter,
+        q: searchQuery.trim() || undefined,
       });
+      fetchSummary();
+      fetchScheduledNotifications();
     }
   }, [userId]);
 
   const onRefresh = async () => {
     setRefreshing(true);
     if (userId) {
-      await fetchNotifications(userId, {
-        unreadOnly: unreadOnlyFilter,
-        category: selectedCategory,
-      });
+      await Promise.all([
+        fetchNotifications(userId, {
+          unreadOnly: unreadOnlyFilter,
+          category: selectedCategory,
+          archivedOnly: archivedOnlyFilter,
+          q: searchQuery.trim() || undefined,
+        }),
+        fetchSummary(),
+        fetchScheduledNotifications(),
+      ]);
     }
     setRefreshing(false);
   };
 
   const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return notifications.filter((n) => {
       if (unreadOnlyFilter && n.is_read) return false;
+      if (q) {
+        const hay = `${n.title} ${n.body}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       if (selectedCategory === "all") return true;
       const cat = String(n.category || n.type || "system").toLowerCase();
       if (selectedCategory === "promo") {
@@ -115,7 +157,7 @@ export function NotificationsInboxScreen() {
       }
       return cat === selectedCategory || n.type === selectedCategory;
     });
-  }, [notifications, selectedCategory, unreadOnlyFilter]);
+  }, [notifications, searchQuery, selectedCategory, unreadOnlyFilter]);
 
   const handleOpenCta = (item: AppNotification) => {
     markAsRead(item.id);
@@ -206,6 +248,17 @@ export function NotificationsInboxScreen() {
           )}
 
           <Pressable
+            onPress={() => setShowScheduleModal(true)}
+            style={[
+              styles.headerActionBtn,
+              { backgroundColor: colors.primary },
+            ]}
+            accessibilityLabel={isBn ? "টাইমড অ্যালার্ট" : "Set Timed Alert"}
+          >
+            <Ionicons name="alarm-outline" size={16} color="#FFFFFF" />
+          </Pressable>
+
+          <Pressable
             onPress={() =>
               router.push(ROUTES.SCREENS.TRAVEL_PREFERENCES as any)
             }
@@ -226,69 +279,361 @@ export function NotificationsInboxScreen() {
         </View>
       </View>
 
-      {/* Category Filter Bar */}
+      {/* Mode Switcher: Inbox vs Timed Alerts */}
       <View
         style={[
-          styles.filterBarWrapper,
+          styles.modeBar,
           { backgroundColor: colors.card, borderBottomColor: colors.border },
         ]}
       >
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterScroll}
+        <Pressable
+          onPress={() => setViewMode("inbox")}
+          style={[
+            styles.modeTab,
+            viewMode === "inbox" && {
+              backgroundColor: colors.primaryLight,
+              borderColor: colors.primary,
+            },
+          ]}
         >
-          <Pressable
-            onPress={() => setUnreadOnlyFilter(!unreadOnlyFilter)}
+          <Ionicons
+            name="mail-unread-outline"
+            size={14}
+            color={viewMode === "inbox" ? colors.primary : colors.subtext}
+          />
+          <Text
             style={[
-              styles.filterChip,
-              {
-                backgroundColor: unreadOnlyFilter
-                  ? colors.primary
-                  : colors.surface,
-                borderColor: unreadOnlyFilter ? colors.primary : colors.border,
-              },
+              styles.modeTabText,
+              { color: viewMode === "inbox" ? colors.primary : colors.subtext },
             ]}
           >
-            <Text
-              style={[
-                styles.filterText,
-                { color: unreadOnlyFilter ? "#FFFFFF" : colors.text },
-              ]}
-            >
-              {isBn ? "শুধু অপঠিত" : "Unread Only"}
-            </Text>
-          </Pressable>
+            {isBn ? "ইনবক্স" : "Inbox"} ({unreadCount})
+          </Text>
+        </Pressable>
 
-          {CATEGORY_TABS.map((tab) => {
-            const active = selectedCategory === tab.key;
-            return (
-              <Pressable
-                key={tab.key}
-                onPress={() => setSelectedCategory(tab.key)}
-                style={[
-                  styles.filterChip,
-                  {
-                    backgroundColor: active ? colors.primary : colors.surface,
-                    borderColor: active ? colors.primary : colors.border,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.filterText,
-                    { color: active ? "#FFFFFF" : colors.text },
-                  ]}
-                >
-                  {isBn ? tab.bn : tab.en}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+        <Pressable
+          onPress={() => {
+            setViewMode("scheduled");
+            fetchScheduledNotifications();
+          }}
+          style={[
+            styles.modeTab,
+            viewMode === "scheduled" && {
+              backgroundColor: colors.primaryLight,
+              borderColor: colors.primary,
+            },
+          ]}
+        >
+          <Ionicons
+            name="alarm-outline"
+            size={14}
+            color={viewMode === "scheduled" ? colors.primary : colors.subtext}
+          />
+          <Text
+            style={[
+              styles.modeTabText,
+              { color: viewMode === "scheduled" ? colors.primary : colors.subtext },
+            ]}
+          >
+            {isBn ? "টাইমড রিমাইন্ডার" : "Timed Alerts"} ({scheduledNotifications.length})
+          </Text>
+        </Pressable>
       </View>
 
-      {isLoading && filteredItems.length === 0 ? (
+      {statusToast && (
+        <View style={[styles.toastBanner, { backgroundColor: colors.primary }]}>
+          <Text style={styles.toastText}>{statusToast}</Text>
+        </View>
+      )}
+
+      {viewMode === "inbox" && (
+        <View
+          style={[
+            styles.filterBarWrapper,
+            { backgroundColor: colors.card, borderBottomColor: colors.border },
+          ]}
+        >
+          <View style={styles.searchRow}>
+            <View
+              style={[
+                styles.searchBox,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+            >
+              <Ionicons name="search-outline" size={15} color={colors.textMuted} />
+              <TextInput
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder={isBn ? "নোটিফিকেশন খুঁজুন..." : "Search notifications..."}
+                placeholderTextColor={colors.textMuted}
+                style={[styles.searchInput, { color: colors.text }]}
+              />
+            </View>
+            <Pressable
+              onPress={() => {
+                const next = !archivedOnlyFilter;
+                setArchivedOnlyFilter(next);
+                if (userId) {
+                  fetchNotifications(userId, {
+                    unreadOnly: unreadOnlyFilter,
+                    category: selectedCategory,
+                    archivedOnly: next,
+                  });
+                }
+              }}
+              style={[
+                styles.filterChip,
+                {
+                  backgroundColor: archivedOnlyFilter ? colors.primary : colors.surface,
+                  borderColor: archivedOnlyFilter ? colors.primary : colors.border,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.filterText,
+                  { color: archivedOnlyFilter ? "#FFFFFF" : colors.text },
+                ]}
+              >
+                {isBn ? "আর্কাইভ" : "Archived"}
+              </Text>
+            </Pressable>
+          </View>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterScroll}
+          >
+            <Pressable
+              onPress={() => setUnreadOnlyFilter(!unreadOnlyFilter)}
+              style={[
+                styles.filterChip,
+                {
+                  backgroundColor: unreadOnlyFilter
+                    ? colors.primary
+                    : colors.surface,
+                  borderColor: unreadOnlyFilter ? colors.primary : colors.border,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.filterText,
+                  { color: unreadOnlyFilter ? "#FFFFFF" : colors.text },
+                ]}
+              >
+                {isBn ? "শুধু অপঠিত" : "Unread Only"}
+              </Text>
+            </Pressable>
+
+            {CATEGORY_TABS.map((tab) => {
+              const active = selectedCategory === tab.key;
+              return (
+                <Pressable
+                  key={tab.key}
+                  onPress={() => setSelectedCategory(tab.key)}
+                  style={[
+                    styles.filterChip,
+                    {
+                      backgroundColor: active ? colors.primary : colors.surface,
+                      borderColor: active ? colors.primary : colors.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.filterText,
+                      { color: active ? "#FFFFFF" : colors.text },
+                    ]}
+                  >
+                    {isBn ? tab.bn : tab.en}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      )}
+
+      {viewMode === "scheduled" ? (
+        <ScrollView
+          contentContainerStyle={styles.listContent}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+          }
+        >
+          <View style={styles.scheduledActionsRow}>
+            <Pressable
+              onPress={() => setShowScheduleModal(true)}
+              style={[styles.ctaBtn, { backgroundColor: colors.primary }]}
+            >
+              <Ionicons name="add" size={14} color="#FFFFFF" />
+              <Text style={styles.ctaBtnText}>
+                {isBn ? "নতুন টাইমড অ্যালার্ট" : "Set Timed Alert"}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={async () => {
+                const count = await syncAutomaticReminders();
+                showToast(
+                  isBn
+                    ? `${count}টি স্বয়ংক্রিয় রিমাইন্ডার সিঙ্ক হয়েছে।`
+                    : `Synced ${count} automatic trip reminder(s).`
+                );
+              }}
+              style={[styles.whyBtn, { backgroundColor: colors.surface }]}
+            >
+              <Ionicons name="sync-outline" size={14} color={colors.primary} />
+              <Text style={[styles.whyBtnText, { color: colors.primary }]}>
+                {isBn ? "অটো রিমাইন্ডার সিঙ্ক" : "Sync Auto Reminders"}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={async () => {
+                const ok = await sendTestNotification();
+                showToast(
+                  ok
+                    ? isBn
+                      ? "টেস্ট নোটিফিকেশন পাঠানো হয়েছে!"
+                      : "Test notification sent!"
+                    : isBn
+                    ? "টেস্ট পাঠানো যায়নি।"
+                    : "Failed to send test."
+                );
+              }}
+              style={[styles.whyBtn, { backgroundColor: colors.surface }]}
+            >
+              <Ionicons name="paper-plane-outline" size={14} color={colors.subtext} />
+              <Text style={[styles.whyBtnText, { color: colors.subtext }]}>
+                {isBn ? "টেস্ট" : "Send Test"}
+              </Text>
+            </Pressable>
+          </View>
+
+          {scheduledLoading && scheduledNotifications.length === 0 ? (
+            <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 32 }} />
+          ) : scheduledNotifications.length === 0 ? (
+            <View
+              style={[
+                styles.emptyCard,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+            >
+              <Ionicons name="alarm-outline" size={40} color={colors.textMuted} />
+              <Text style={[styles.emptyTitle, { color: colors.text }]}>
+                {isBn ? "কোনো টাইমড রিমাইন্ডার নেই" : "No Timed Notifications Set"}
+              </Text>
+              <Text style={[styles.emptySub, { color: colors.subtext }]}>
+                {isBn
+                  ? "ফ্লাইট চেক-ইন, প্যাকিং বা ভ্রমণের জন্য নির্দিষ্ট সময়ে অ্যালার্ট সেট করুন।"
+                  : "Set custom one-time or recurring alerts for check-in, packing, and trip milestones."}
+              </Text>
+            </View>
+          ) : (
+            scheduledNotifications.map((rem) => (
+              <View
+                key={rem.id}
+                style={[
+                  styles.notifCard,
+                  { backgroundColor: colors.card, borderColor: colors.border },
+                ]}
+              >
+                <View style={styles.cardTopRow}>
+                  <View style={styles.cardBadges}>
+                    <View
+                      style={[
+                        styles.catBadge,
+                        { backgroundColor: colors.primaryLight },
+                      ]}
+                    >
+                      <Text style={[styles.catBadgeText, { color: colors.primary }]}>
+                        {rem.status.toUpperCase()} · {rem.schedule_type.toUpperCase()}
+                      </Text>
+                    </View>
+                  </View>
+                  <Pressable
+                    onPress={() => deleteScheduledNotification(rem.id)}
+                    hitSlop={8}
+                  >
+                    <Ionicons name="trash-outline" size={17} color={colors.danger} />
+                  </Pressable>
+                </View>
+
+                <Text style={[styles.notifTitle, { color: colors.text }]}>
+                  {rem.title}
+                </Text>
+                <Text style={[styles.notifBody, { color: colors.subtext }]}>
+                  {rem.message}
+                </Text>
+                <Text style={[styles.scheduleMetaText, { color: colors.textMuted }]}>
+                  {rem.next_run_at
+                    ? `${isBn ? "পরবর্তী সময়:" : "Next:"} ${new Date(rem.next_run_at).toLocaleString()}`
+                    : isBn
+                    ? "সম্পন্ন"
+                    : "Completed"}{" "}
+                  · {rem.channels.join(", ")}
+                </Text>
+
+                <View
+                  style={[styles.cardFooter, { borderTopColor: colors.borderSubtle }]}
+                >
+                  <View style={styles.footerLeft}>
+                    {(rem.status === "active" || rem.status === "paused") && (
+                      <Pressable
+                        onPress={() =>
+                          rem.status === "active"
+                            ? pauseScheduledNotification(rem.id)
+                            : resumeScheduledNotification(rem.id)
+                        }
+                        style={[styles.whyBtn, { backgroundColor: colors.surface }]}
+                      >
+                        <Ionicons
+                          name={rem.status === "active" ? "pause-outline" : "play-outline"}
+                          size={14}
+                          color={colors.text}
+                        />
+                        <Text style={[styles.whyBtnText, { color: colors.text }]}>
+                          {rem.status === "active"
+                            ? isBn
+                              ? "বিরতি"
+                              : "Pause"
+                            : isBn
+                            ? "চালু"
+                            : "Resume"}
+                        </Text>
+                      </Pressable>
+                    )}
+
+                    <Pressable
+                      onPress={async () => {
+                        const ok = await triggerScheduledNotificationNow(rem.id);
+                        showToast(
+                          ok
+                            ? isBn
+                              ? "নোটিফিকেশন পাঠানো হয়েছে!"
+                              : "Triggered immediately!"
+                            : isBn
+                            ? "পাঠানো যায়নি।"
+                            : "Trigger failed."
+                        );
+                      }}
+                      style={[styles.ctaBtn, { backgroundColor: colors.primary }]}
+                    >
+                      <Ionicons name="flash-outline" size={12} color="#FFFFFF" />
+                      <Text style={styles.ctaBtnText}>
+                        {isBn ? "এখনই পাঠান" : "Run Now"}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+              </View>
+            ))
+          )}
+        </ScrollView>
+      ) : isLoading && filteredItems.length === 0 ? (
         <View style={styles.centerBox}>
           <ActivityIndicator size="large" color={colors.primary} />
         </View>
@@ -492,6 +837,53 @@ export function NotificationsInboxScreen() {
                         {isBn ? "কেন দেখছি?" : "Why am I seeing this?"}
                       </Text>
                     </Pressable>
+
+                    <Pressable
+                      onPress={async () => {
+                        await snoozeNotification(item.id, { snoozeMinutes: 60 });
+                        showToast(isBn ? "১ ঘণ্টার জন্য স্নুজ করা হয়েছে" : "Snoozed for 1 hour");
+                      }}
+                      style={[
+                        styles.whyBtn,
+                        { backgroundColor: colors.surface },
+                      ]}
+                    >
+                      <Ionicons
+                        name="time-outline"
+                        size={14}
+                        color={colors.subtext}
+                      />
+                      <Text
+                        style={[styles.whyBtnText, { color: colors.subtext }]}
+                      >
+                        {isBn ? "১ঘ স্নুজ" : "Snooze 1h"}
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={async () => {
+                        await archiveNotification(item.id, !item.archived_at);
+                        showToast(
+                          item.archived_at
+                            ? isBn
+                              ? "ইনবক্সে ফিরিয়ে আনা হয়েছে"
+                              : "Restored to inbox"
+                            : isBn
+                            ? "আর্কাইভ করা হয়েছে"
+                            : "Archived"
+                        );
+                      }}
+                      style={[
+                        styles.whyBtn,
+                        { backgroundColor: colors.surface },
+                      ]}
+                    >
+                      <Ionicons
+                        name="archive-outline"
+                        size={14}
+                        color={colors.subtext}
+                      />
+                    </Pressable>
                   </View>
 
                   <View style={styles.feedbackRow}>
@@ -557,12 +949,79 @@ export function NotificationsInboxScreen() {
         notification={whyTarget}
         onClose={() => setWhyTarget(null)}
       />
+
+      <ScheduleNotificationModal
+        visible={showScheduleModal}
+        onClose={() => setShowScheduleModal(false)}
+        onSubmit={async (payload) => {
+          const created = await createScheduledNotification(payload);
+          if (created) {
+            showToast(
+              isBn
+                ? "টাইমড নোটিফিকেশন সেট করা হয়েছে!"
+                : "Timed notification scheduled!"
+            );
+            return true;
+          }
+          return false;
+        }}
+      />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1 },
+  modeBar: {
+    flexDirection: "row",
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+  },
+  modeTab: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "transparent",
+  },
+  modeTabText: { fontSize: 12, fontWeight: "700" },
+  toastBanner: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    alignItems: "center",
+  },
+  toastText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
+  searchRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+  },
+  searchBox: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  searchInput: { flex: 1, fontSize: 13, paddingVertical: 2 },
+  scheduledActionsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 8,
+    marginBottom: 4,
+  },
+  scheduleMetaText: { fontSize: 11, marginTop: 6 },
   topBar: {
     flexDirection: "row",
     alignItems: "center",

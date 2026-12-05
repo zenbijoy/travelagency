@@ -321,3 +321,136 @@ async def test_mmr_diversity_reranking():
 
     assert len(regions) >= 2, f"Expected diverse regions, got: {regions}"
     assert len(types) >= 2, f"Expected diverse item types, got: {types}"
+
+
+# ==============================================================================
+# 7. V4.0 MULTI-STAGE TOUR ENGINE, LINUCB, NLP, BM25+, & MICROSERVICES TESTS
+# ==============================================================================
+
+@pytest.mark.asyncio
+async def test_nlp_banglish_query_bm25_and_rrf_tour_recommendations():
+    """Verify Banglish/English natural query parsing + BM25+ + RRF + Geo distance."""
+    service = MLRecommendationService(random_seed=42)
+    req = RecommendationRequest(
+        user_id="nlp-tour-user",
+        item_type=CatalogItemType.TOUR,
+        natural_query="quiet peaceful sajek hill tour under 6000",
+        origin_city="Dhaka",
+        max_price=6000.0,
+        limit=4,
+    )
+    res = await service.get_recommendations(req)
+    assert res.success is True
+    assert res.engine_version == "4.0.0-multi-stage-hybrid"
+    assert res.parsed_intent is not None
+    assert "bilingual-nlp-intent" in res.microservices_used
+    assert "photon-geo-haversine" in res.microservices_used
+    assert len(res.recommendations) >= 1
+
+    top = res.recommendations[0]
+    assert top.item_type == CatalogItemType.TOUR
+    assert top.score_breakdown is not None
+    assert 0.0 <= top.linucb_score <= 1.0
+    assert 0.0 <= top.bm25_score <= 1.0
+    assert top.distance_km is not None and top.distance_km > 0
+
+
+@pytest.mark.asyncio
+async def test_contextual_linucb_bandit_learning():
+    """Verify Disjoint LinUCB updates ridge weights and exposes arm diagnostics."""
+    from app.services.ml_service import ContextualLinUCBBandit
+
+    linucb = ContextualLinUCBBandit(alpha=0.25)
+    ctx = [1.0, 0.9, 0.2, 0.95, 0.5, 0.3, 0.9, 0.8]
+    before_score = linucb.score_region("coxs_bazar", np.array(ctx))
+
+    for _ in range(5):
+        linucb.update("coxs_bazar", ctx, reward=1.0)
+
+    after_score = linucb.score_region("coxs_bazar", np.array(ctx))
+    assert 0.0 <= before_score <= 1.0
+    assert 0.0 <= after_score <= 1.0
+
+    states = linucb.get_arm_states()
+    cox_state = next(s for s in states if s.arm_id == "coxs_bazar")
+    assert cox_state.updates_count == 5
+    assert "budget_affinity" in cox_state.top_context_weights
+
+
+@pytest.mark.asyncio
+async def test_weather_marine_safety_enrichment_and_advisory():
+    """Verify Open-Meteo marine swell warnings propagate into weather_score and advisories."""
+    from unittest.mock import AsyncMock, patch
+
+    service = MLRecommendationService(random_seed=7)
+    mock_weather = {
+        "weather_score": 0.35,
+        "advisory": "Marine safety warning: rough swells (2.8m); ferry/trawler delays likely",
+        "source": "open-meteo-live",
+    }
+    with patch(
+        "app.services.recommendation_microservices.open_meteo_client.get_region_weather",
+        new=AsyncMock(return_value=mock_weather),
+    ):
+        req = RecommendationRequest(
+            user_id="marine-check-user",
+            item_type=CatalogItemType.TOUR,
+            preferred_regions=["saint_martins"],
+            limit=2,
+            enable_weather_enrichment=True,
+        )
+        res = await service.get_recommendations(req)
+        assert "open-meteo-weather-marine" in res.microservices_used
+        assert res.recommendations[0].weather_score == 0.35
+        assert "rough swells" in (res.recommendations[0].weather_advisory or "")
+
+
+@pytest.mark.asyncio
+async def test_v4_tour_endpoints_and_standalone_microservice():
+    """Verify /ml/tours/recommend, /ml/linucb-arms, /ml/microservices/health, and standalone MS."""
+    app = create_application()
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        tour_resp = await client.post(
+            "/api/v1/ml/tours/recommend",
+            json={
+                "user_id": "tour-api-user",
+                "natural_query": "sosta adventure trekking",
+                "origin_city": "Dhaka",
+                "limit": 4,
+            },
+        )
+        assert tour_resp.status_code == 200
+        tour_data = tour_resp.json()["data"]
+        assert tour_data["total"] >= 1
+        assert all(item["item_type"] == "tour" for item in tour_data["recommendations"])
+
+        linucb_resp = await client.get("/api/v1/ml/linucb-arms")
+        assert linucb_resp.status_code == 200
+        assert len(linucb_resp.json()["data"]) >= 8
+
+        health_resp = await client.get("/api/v1/ml/microservices/health")
+        assert health_resp.status_code == 200
+        services = health_resp.json()["data"]["services"]
+        assert any(s["name"] == "qdrant-vector-db" for s in services)
+        assert any(s["name"] == "meilisearch-lexical" for s in services)
+
+        metrics_resp = await client.get("/api/v1/ml/metrics/summary")
+        assert metrics_resp.status_code == 200
+        assert metrics_resp.json()["data"]["tour_count"] >= 6
+
+    # Standalone tour_recommender microservice app
+    from microservices.tour_recommender.main import app as ms_app
+
+    ms_transport = ASGITransport(app=ms_app)
+    async with AsyncClient(transport=ms_transport, base_url="http://ms") as ms_client:
+        h = await ms_client.get("/health")
+        assert h.status_code == 200
+        assert h.json()["service"] == "tour-recommender-microservice"
+
+        rec = await ms_client.post(
+            "/recommend",
+            json={"item_type": "tour", "natural_query": "tea garden quiet", "limit": 3},
+        )
+        assert rec.status_code == 200
+        assert len(rec.json()["recommendations"]) >= 1

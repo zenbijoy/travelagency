@@ -28,11 +28,13 @@ export interface Flight {
   departureTime: string;
   arrivalTime: string;
   duration: string;
-  stops: number;
+  stops?: number;
   stopDetails?: string[];
-  cabinClass: 'economy' | 'premium_economy' | 'business' | 'first';
+  cabinClass?: string;
   priceBDT: number;
-  priceUSD: number;
+  priceValue?: number;
+  priceCurrency?: string;
+  priceUSD?: number;
   refundable: boolean;
   baggageAllowance: string;
   seatsAvailable: number;
@@ -54,6 +56,8 @@ export interface HotelRoom {
   maxOccupancy: number;
   sizeSqm?: number;
   basePriceBDT: number;
+  basePriceValue?: number;
+  priceCurrency?: string;
   amenities: string[];
   images: string[];
   availableUnits: number;
@@ -79,6 +83,8 @@ export interface Hotel {
   reviewScore: number;
   reviewCount: number;
   startingPriceBDT: number;
+  startingPriceValue?: number;
+  priceCurrency?: string;
   heroImage: string;
   images: string[];
   amenities: string[];
@@ -106,9 +112,11 @@ export interface Tour {
   destinationName: string;
   durationDays: number;
   durationNights: number;
-  difficulty: 'Easy' | 'Moderate' | 'Challenging';
-  groupSize: string;
+  difficulty: string;
+  groupSize?: string;
   startingPriceBDT: number;
+  startingPriceValue?: number;
+  priceCurrency?: string;
   heroImage: string;
   gallery: string[];
   overview: string;
@@ -132,19 +140,27 @@ export interface Destination {
   slug: string;
   name: string;
   bengaliName: string;
+  country?: string;
   tagline: string;
   division: string;
-  category: 'Beach' | 'Hill' | 'Heritage' | 'Wildlife' | 'Adventure';
+  category: string;
+  categories?: string[];
   heroImage: string;
   gallery: string[];
   overview: string;
   bestTimeToVisit: string;
+  estimatedBudgetMin?: number;
+  estimatedBudgetMax?: number;
+  currency?: string;
   highlights: string[];
   topAttractions: DestinationAttraction[];
+  activities?: string[];
   tourCount: number;
   hotelCount: number;
   startingPriceBDT: number;
   featured?: boolean;
+  isPopular?: boolean;
+  isTrending?: boolean;
   trendingRank?: number;
 }
 

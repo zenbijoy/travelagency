@@ -42,6 +42,8 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
         return 'Financial Operations > Refunds & Disputes Queue';
       case '/suppliers':
         return 'Supplier Telemetry > External API Uptime & Latency';
+      case '/tourism/images':
+        return 'Content Intelligence > Bangladesh Tourism Image Approval';
       case '/rbac/roles':
         return 'Platform Governance > Role-Based Access Control (RBAC)';
       case '/rbac/audit':
@@ -102,23 +104,18 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
             className="p-2 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-navy-800 transition-colors relative"
           >
             <Bell className="w-4 h-4" />
-            <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-400" />
           </button>
 
           {showNotifications && (
             <div className="absolute right-0 mt-2 w-80 bg-navy-900 border border-navy-700 rounded-xl shadow-2xl p-4 z-50 animate-in fade-in zoom-in-95">
               <div className="flex items-center justify-between pb-3 border-b border-navy-800">
-                <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">Alert Center</h4>
-                <span className="text-[10px] text-emerald-400 font-semibold">2 New</span>
+                <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">Operational Governance</h4>
+                <span className="text-[10px] text-emerald-400 font-semibold">Live</span>
               </div>
               <div className="py-2 space-y-2 text-xs">
-                <div className="p-2 rounded-lg bg-navy-950/60 border border-amber-500/20">
-                  <p className="font-semibold text-amber-300">5 KYC Submissions Pending</p>
-                  <p className="text-slate-400 text-[11px] mt-0.5">Oldest: Sundarbans Eco Expeditions (48h ago)</p>
-                </div>
-                <div className="p-2 rounded-lg bg-navy-950/60 border border-rose-500/20">
-                  <p className="font-semibold text-rose-300">SSLCommerz Latency Spike</p>
-                  <p className="text-slate-400 text-[11px] mt-0.5">p99 response time reached 650ms at 12:40 PM</p>
+                <div className="p-2 rounded-lg bg-navy-950/60 border border-navy-800">
+                  <p className="font-semibold text-slate-200">Real-Time Queue Monitoring Active</p>
+                  <p className="text-slate-400 text-[11px] mt-0.5">Review pending KYC submissions and refund requests from their dedicated queues.</p>
                 </div>
               </div>
             </div>

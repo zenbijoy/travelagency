@@ -3,10 +3,11 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import Image from 'next/image';
-import { getDestinationBySlug, getTours, searchHotels } from '../../../lib/api';
+import { getDestinationBySlug, getDestinations, getTours, searchHotels } from '../../../lib/api';
 import { serializeJsonLd } from '../../../lib/seo';
 import { HotelCard } from '../../../components/HotelCard';
 import { TourCard } from '../../../components/TourCard';
+import { DestinationCard } from '../../../components/DestinationCard';
 import {
   CalendarIcon,
   CompassIcon,
@@ -61,13 +62,23 @@ export default async function DestinationDetailPage({ params }: Props) {
     notFound();
   }
 
-  const [tours, hotels] = await Promise.all([
-    getTours(destination.slug),
-    searchHotels({ city: destination.name }),
+  const [tourResult, hotelResult, allDestinations] = await Promise.all([
+    getTours(destination.slug).then((items) => ({ status: "fulfilled" as const, value: items })).catch((error) => ({ status: "rejected" as const, reason: error })),
+    searchHotels({ city: destination.name }).then((items) => ({ status: "fulfilled" as const, value: items })).catch((error) => ({ status: "rejected" as const, reason: error })),
+    getDestinations(),
   ]);
+  const tours = tourResult.status === 'fulfilled' ? tourResult.value : [];
+  const hotels = hotelResult.status === 'fulfilled' ? hotelResult.value : [];
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
+      <nav aria-label="Breadcrumb" className="mx-auto max-w-7xl px-4 pt-6 text-xs text-slate-500 sm:px-6 lg:px-8">
+        <ol className="flex flex-wrap items-center gap-2">
+          <li><Link href="/">Home</Link></li><li aria-hidden="true">/</li>
+          <li><Link href="/destinations">Destinations</Link></li><li aria-hidden="true">/</li>
+          <li aria-current="page" className="font-semibold text-slate-700 dark:text-slate-200">{destination.name}</li>
+        </ol>
+      </nav>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
@@ -118,15 +129,27 @@ export default async function DestinationDetailPage({ params }: Props) {
             {destination.tagline}
           </p>
 
-          <div className="mt-6 flex flex-wrap gap-4 text-xs font-medium text-slate-300">
+          <div className="mt-6 flex flex-wrap items-center gap-4 text-xs font-medium text-slate-300">
             <div className="flex items-center gap-1.5 rounded-lg bg-black/40 px-3 py-1.5 backdrop-blur-sm">
               <CalendarIcon className="h-4 w-4 text-gold-400" />
               <span>Best Time: {destination.bestTimeToVisit}</span>
             </div>
-            <div className="flex items-center gap-1.5 rounded-lg bg-black/40 px-3 py-1.5 backdrop-blur-sm">
-              <CompassIcon className="h-4 w-4 text-gold-400" />
-              <span>Guide estimate from ৳ {destination.startingPriceBDT.toLocaleString()}</span>
-            </div>
+            {(destination.estimatedBudgetMin || destination.startingPriceBDT) > 0 && (
+              <div className="flex items-center gap-1.5 rounded-lg bg-black/40 px-3 py-1.5 backdrop-blur-sm">
+                <CompassIcon className="h-4 w-4 text-gold-400" />
+                <span>
+                  Est. Budget: {destination.currency || 'BDT'}{' '}
+                  {(destination.estimatedBudgetMin || destination.startingPriceBDT).toLocaleString()}
+                  {destination.estimatedBudgetMax ? ` – ${destination.estimatedBudgetMax.toLocaleString()}` : '+'} (Guide Estimate)
+                </span>
+              </div>
+            )}
+            <Link
+              href={`/planner?destination=${encodeURIComponent(destination.name)}`}
+              className="rounded-lg bg-gold-500 px-4 py-2 font-extrabold text-navy-950 shadow-sm transition hover:bg-gold-400"
+            >
+              Plan AI Trip Here
+            </Link>
           </div>
         </div>
       </div>
@@ -159,6 +182,24 @@ export default async function DestinationDetailPage({ params }: Props) {
                   </li>
                 ))}
               </ul>
+
+              {destination.activities && destination.activities.length > 0 && (
+                <>
+                  <h3 className="mt-8 font-heading text-lg font-bold text-navy-900 dark:text-white">
+                    Popular Activities
+                  </h3>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {destination.activities.map((activity, idx) => (
+                      <span
+                        key={idx}
+                        className="rounded-full bg-slate-100 px-3.5 py-1.5 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                      >
+                        {activity}
+                      </span>
+                    ))}
+                  </div>
+                </>
+              )}
             </section>
 
             {/* Top Attractions */}
@@ -231,18 +272,15 @@ export default async function DestinationDetailPage({ params }: Props) {
               <div className="mt-6 space-y-3 border-t border-slate-100 pt-4 text-xs dark:border-slate-800">
                 <div className="flex justify-between">
                   <span className="text-slate-500">Available Tours:</span>
-                  <strong className="text-navy-900 dark:text-white">{tours.length} Live Packages</strong>
+                  <strong className="text-navy-900 dark:text-white">{tourResult.status === 'rejected' ? 'Temporarily unavailable' : `${tours.length} returned`}</strong>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Partner Hotels:</span>
-                  <strong className="text-navy-900 dark:text-white">{hotels.length} Live Properties</strong>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Avg. Package Rate:</span>
-                  <strong className="text-gold-600 dark:text-gold-400">৳ {destination.startingPriceBDT.toLocaleString()}</strong>
+                  <strong className="text-navy-900 dark:text-white">{hotelResult.status === 'rejected' ? 'Temporarily unavailable' : `${hotels.length} returned`}</strong>
                 </div>
               </div>
 
+              {(tourResult.status === 'rejected' || hotelResult.status === 'rejected') && <p role="alert" className="mt-4 rounded-lg bg-amber-50 p-3 text-xs leading-5 text-amber-900">Some connected listings could not be loaded. Retry the search from the listing pages.</p>}
               <div className="mt-6 space-y-3">
                 <Link
                   href={`/flights?destination=${destination.slug === 'coxs-bazar' ? 'CXB' : destination.slug === 'sylhet-sreemangal' ? 'ZYL' : 'CGP'}`}
@@ -262,7 +300,7 @@ export default async function DestinationDetailPage({ params }: Props) {
         </div>
 
         {/* RELATED TOURS SECTION */}
-        {tours.length > 0 && (
+        {tours.length > 0 ? (
           <div className="mt-16 border-t border-slate-200 pt-12 dark:border-slate-800">
             <h2 className="font-heading text-2xl font-bold text-navy-900 dark:text-white">
               Expedition Tours in {destination.name}
@@ -273,10 +311,12 @@ export default async function DestinationDetailPage({ params }: Props) {
               ))}
             </div>
           </div>
-        )}
+        ) : tourResult.status === 'fulfilled' ? (
+          <p role="status" className="mt-10 rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">No published itineraries were returned for this destination. <Link href="/tours" className="font-semibold underline">Browse all tours</Link>.</p>
+        ) : null}
 
         {/* RELATED HOTELS */}
-        {hotels.length > 0 && (
+        {hotels.length > 0 ? (
           <div className="mt-16 border-t border-slate-200 pt-12 dark:border-slate-800">
             <h2 className="font-heading text-2xl font-bold text-navy-900 dark:text-white">
               Hotels & Resorts in {destination.name}
@@ -287,7 +327,19 @@ export default async function DestinationDetailPage({ params }: Props) {
               ))}
             </div>
           </div>
-        )}
+        ) : hotelResult.status === 'fulfilled' ? (
+          <p role="status" className="mt-10 rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">No hotel listings were returned for this destination. <Link href={`/hotels?city=${encodeURIComponent(destination.name)}`} className="font-semibold underline">Search this city again</Link>.</p>
+        ) : null}
+
+        <div className="mt-16 border-t border-slate-200 pt-12 dark:border-slate-800">
+          <h2 className="font-heading text-2xl font-bold text-navy-900 dark:text-white">Related destinations</h2>
+          <div className="mt-6 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            {allDestinations
+              .filter((item) => item.id !== destination.id && item.category === destination.category)
+              .slice(0, 3)
+              .map((item) => <DestinationCard key={item.id} destination={item} />)}
+          </div>
+        </div>
       </div>
     </div>
   );

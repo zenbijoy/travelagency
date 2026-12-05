@@ -68,7 +68,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
             </div>
             <div>
               <h4 className="text-sm font-bold text-slate-100">{metrics.pendingKycCount} Agency KYC Reviews Pending</h4>
-              <p className="text-xs text-slate-400">Oldest submission waiting 48h in FIFO queue</p>
+              <p className="text-xs text-slate-400">Processed in strict FIFO compliance queue order</p>
             </div>
           </div>
           <Button
@@ -88,7 +88,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
             </div>
             <div>
               <h4 className="text-sm font-bold text-slate-100">{metrics.pendingRefundsCount} Active Refund Requests</h4>
-              <p className="text-xs text-slate-400">Totaling ৳142,500 under SLA deadline</p>
+              <p className="text-xs text-slate-400">Tracked under platform cancellation & refund SLA</p>
             </div>
           </div>
           <Button

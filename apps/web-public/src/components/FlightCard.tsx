@@ -19,7 +19,7 @@ export function FlightCard({ flight }: { flight: Flight }) {
           <div>
             <div className="text-sm font-bold text-navy-900 dark:text-white">{flight.airline}</div>
             <div className="text-xs text-slate-500 dark:text-slate-400">
-              {flight.flightNumber} • {flight.cabinClass.replace('_', ' ').toUpperCase()}
+              {flight.flightNumber}{flight.cabinClass ? ` · ${flight.cabinClass.replace('_', ' ').toUpperCase()}` : ''}
             </div>
             <div className="mt-1 flex items-center gap-1.5 text-[11px]">
               <span className={`rounded px-1.5 py-0.5 font-medium ${flight.refundable ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'}`}>
@@ -47,7 +47,7 @@ export function FlightCard({ flight }: { flight: Flight }) {
               <PlaneIcon className="absolute h-3.5 w-3.5 text-navy-900 dark:text-gold-400 rotate-90" />
             </div>
             <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-              {flight.stops === 0 ? 'Non-stop' : `${flight.stops} Stop`}
+              {flight.stops === undefined ? 'Stop details unavailable' : flight.stops === 0 ? 'Non-stop' : `${flight.stops} Stop`}
             </span>
           </div>
 
@@ -62,10 +62,7 @@ export function FlightCard({ flight }: { flight: Flight }) {
         <div className="flex items-center justify-between border-t border-slate-100 pt-4 sm:w-1/4 sm:flex-col sm:items-end sm:justify-center sm:border-t-0 sm:pt-0 dark:border-slate-800">
           <div className="sm:text-right">
             <div className="text-xl font-extrabold text-navy-900 dark:text-gold-400">
-              ৳ {flight.priceBDT.toLocaleString()}
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">
-              ≈ ${flight.priceUSD} USD / traveler
+              {flight.priceCurrency || 'BDT'} {((flight.priceValue ?? flight.priceBDT) || 0).toLocaleString()}
             </div>
             <div className="text-[10px] text-slate-400">Baggage: {flight.baggageAllowance}</div>
           </div>
@@ -86,7 +83,7 @@ export function FlightCard({ flight }: { flight: Flight }) {
         productId={flight.id}
         productTitle={`${flight.airline} (${flight.flightNumber}) ${flight.origin} → ${flight.destination}`}
         destinationCity={flight.destinationCity}
-        basePriceBDT={flight.priceBDT}
+        basePriceBDT={flight.priceCurrency === 'BDT' ? flight.priceBDT : 0}
       />
     </>
   );

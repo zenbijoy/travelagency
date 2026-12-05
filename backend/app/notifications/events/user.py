@@ -49,3 +49,33 @@ class UserLoyaltyPointsAwardedEvent(DomainEvent):
     event_type: str = "user.loyalty.points_awarded"
     aggregate_type: str = "loyalty"
     priority: int = 3
+
+
+class UserScheduledReminderEvent(DomainEvent):
+    """
+    Emitted when a user-configured timed or recurring notification becomes due.
+    Default channels: ["in_app", "push"].
+    """
+    event_type: str = "user.scheduled_reminder"
+    aggregate_type: str = "scheduled_notification"
+    priority: int = 7
+
+
+class UserNotificationSnoozedReminderEvent(DomainEvent):
+    """
+    Emitted when a snoozed inbox notification wakes up at its scheduled time.
+    Default channels: ["in_app", "push"].
+    """
+    event_type: str = "user.notification_snoozed_reminder"
+    aggregate_type: str = "notification"
+    priority: int = 7
+
+
+class UserTestNotificationEvent(DomainEvent):
+    """
+    Emitted when a user triggers a self-test notification to verify channel delivery.
+    Default channels: ["in_app", "push"].
+    """
+    event_type: str = "user.test_notification"
+    aggregate_type: str = "user"
+    priority: int = 8

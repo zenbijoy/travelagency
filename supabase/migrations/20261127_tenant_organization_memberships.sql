@@ -86,4 +86,4 @@ CREATE INDEX IF NOT EXISTS idx_payments_tenant_id ON public.payments(tenant_id);
 
 COMMENT ON TABLE public.tenants IS 'Multi-tenancy isolation boundary; never trust client-supplied tenant IDs.';
 COMMENT ON COLUMN public.bookings.tenant_id IS 'Server-resolved tenant isolation boundary.';
-COMMENT ON COLUMN public.bookings.idempotency_key 'Client nonce for idempotent booking creation.';
+COMMENT ON COLUMN public.bookings.idempotency_key IS 'Client nonce for idempotent booking creation.';

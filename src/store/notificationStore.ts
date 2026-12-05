@@ -10,8 +10,11 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import {
   personalizationService,
   type InteractionType,
+  type NotificationSummaryResponse,
   type NotificationWhyResponse,
   type PersonalizationTier as ServicePersonalizationTier,
+  type ScheduledNotificationCreatePayload,
+  type ScheduledNotificationItem,
 } from "../services/personalizationService";
 import { supabase } from "../utils/supabase";
 import { cachedStateStorage } from "./storage";
@@ -54,6 +57,8 @@ export interface AppNotification {
   is_read: boolean;
   read_at?: string | null;
   expires_at?: string | null;
+  archived_at?: string | null;
+  snoozed_until?: string | null;
   created_at: string;
 }
 
@@ -62,6 +67,8 @@ export interface NotificationFetchOptions {
   pageSize?: number;
   unreadOnly?: boolean;
   category?: string;
+  q?: string;
+  archivedOnly?: boolean;
 }
 
 export interface NotificationState {
@@ -69,10 +76,15 @@ export interface NotificationState {
   unreadCount: number;
   isLoading: boolean;
   error: string | null;
+  summary: NotificationSummaryResponse | null;
+  scheduledNotifications: ScheduledNotificationItem[];
+  scheduledLoading: boolean;
 
   // Personalization & Inbox UI State
   selectedCategory: NotificationCategoryFilter;
   unreadOnlyFilter: boolean;
+  archivedOnlyFilter: boolean;
+  searchQuery: string;
   whyCache: Record<string, NotificationWhyDetails>;
   whyLoadingId: string | null;
 
@@ -83,15 +95,35 @@ export interface NotificationState {
   markAsRead: (id: string) => void;
   markAllAsRead: () => void;
   removeNotification: (id: string) => void;
+  snoozeNotification: (
+    id: string,
+    options?: { snoozeMinutes?: number; snoozeUntil?: string }
+  ) => Promise<boolean>;
+  archiveNotification: (id: string, archive?: boolean) => Promise<boolean>;
   clearAll: () => void;
   fetchNotifications: (
     userId: string,
     options?: NotificationFetchOptions
   ) => Promise<void>;
+  fetchSummary: () => Promise<NotificationSummaryResponse | null>;
+  sendTestNotification: () => Promise<boolean>;
+  syncAutomaticReminders: () => Promise<number>;
+
+  // Timed / Scheduled Notifications
+  fetchScheduledNotifications: (statusFilter?: string) => Promise<void>;
+  createScheduledNotification: (
+    payload: ScheduledNotificationCreatePayload
+  ) => Promise<ScheduledNotificationItem | null>;
+  pauseScheduledNotification: (id: string) => Promise<boolean>;
+  resumeScheduledNotification: (id: string) => Promise<boolean>;
+  triggerScheduledNotificationNow: (id: string) => Promise<boolean>;
+  deleteScheduledNotification: (id: string) => Promise<boolean>;
 
   // Personalization & Explainability Actions
   setSelectedCategory: (category: NotificationCategoryFilter) => void;
   setUnreadOnlyFilter: (unreadOnly: boolean) => void;
+  setArchivedOnlyFilter: (archivedOnly: boolean) => void;
+  setSearchQuery: (q: string) => void;
   fetchWhySeeingThis: (
     notificationId: string
   ) => Promise<NotificationWhyDetails | null>;
@@ -154,6 +186,8 @@ function mapBackendInboxItem(d: any): AppNotification {
     is_read: Boolean(d.is_read),
     read_at: d.read_at ?? null,
     expires_at: d.expires_at ?? null,
+    archived_at: d.archived_at ?? null,
+    snoozed_until: d.snoozed_until ?? null,
     created_at: d.created_at || new Date().toISOString(),
   };
 }
@@ -216,8 +250,13 @@ export const useNotificationStore = create<NotificationState>()(
       unreadCount: 1,
       isLoading: false,
       error: null,
+      summary: null,
+      scheduledNotifications: [],
+      scheduledLoading: false,
       selectedCategory: "all",
       unreadOnlyFilter: false,
+      archivedOnlyFilter: false,
+      searchQuery: "",
       whyCache: {},
       whyLoadingId: null,
 
@@ -287,12 +326,166 @@ export const useNotificationStore = create<NotificationState>()(
             unreadCount: list.filter((n) => !n.is_read).length,
           };
         });
+        if (isUuid(id)) {
+          personalizationService.deleteNotification(id).catch(() => {});
+        }
+      },
+
+      snoozeNotification: async (id, options) => {
+        set((state) => {
+          const list = state.notifications.filter((n) => n.id !== id);
+          return {
+            notifications: list,
+            unreadCount: list.filter((n) => !n.is_read).length,
+          };
+        });
+        if (!isUuid(id)) return true;
+        try {
+          await personalizationService.snoozeNotification(id, {
+            snooze_minutes: options?.snoozeMinutes ?? 60,
+            snooze_until: options?.snoozeUntil,
+          });
+          return true;
+        } catch {
+          return false;
+        }
+      },
+
+      archiveNotification: async (id, archive = true) => {
+        set((state) => {
+          const list = state.notifications.filter((n) => n.id !== id);
+          return {
+            notifications: list,
+            unreadCount: list.filter((n) => !n.is_read).length,
+          };
+        });
+        if (!isUuid(id)) return true;
+        try {
+          if (archive) {
+            await personalizationService.archiveNotification(id);
+          } else {
+            await personalizationService.unarchiveNotification(id);
+          }
+          return true;
+        } catch {
+          return false;
+        }
       },
 
       clearAll: () => set({ notifications: [], unreadCount: 0 }),
 
       setSelectedCategory: (selectedCategory) => set({ selectedCategory }),
       setUnreadOnlyFilter: (unreadOnlyFilter) => set({ unreadOnlyFilter }),
+      setArchivedOnlyFilter: (archivedOnlyFilter) => set({ archivedOnlyFilter }),
+      setSearchQuery: (searchQuery) => set({ searchQuery }),
+
+      fetchSummary: async () => {
+        try {
+          const summary = await personalizationService.getNotificationSummary();
+          set({ summary, unreadCount: summary.unread_count });
+          return summary;
+        } catch {
+          return null;
+        }
+      },
+
+      sendTestNotification: async () => {
+        try {
+          await personalizationService.sendTestNotification({
+            channels: ["in_app", "push"],
+            bypass_quiet_hours: true,
+          });
+          return true;
+        } catch {
+          return false;
+        }
+      },
+
+      syncAutomaticReminders: async () => {
+        try {
+          const res = await personalizationService.syncAutomaticReminders();
+          await get().fetchScheduledNotifications();
+          return res.created_count;
+        } catch {
+          return 0;
+        }
+      },
+
+      fetchScheduledNotifications: async (statusFilter) => {
+        set({ scheduledLoading: true });
+        try {
+          const res = await personalizationService.listScheduledNotifications(
+            statusFilter ? { status: statusFilter } : undefined
+          );
+          set({
+            scheduledNotifications: res.items || [],
+            scheduledLoading: false,
+          });
+        } catch {
+          set({ scheduledLoading: false });
+        }
+      },
+
+      createScheduledNotification: async (payload) => {
+        try {
+          const created = await personalizationService.createScheduledNotification(payload);
+          set((state) => ({
+            scheduledNotifications: [created, ...state.scheduledNotifications],
+          }));
+          return created;
+        } catch {
+          return null;
+        }
+      },
+
+      pauseScheduledNotification: async (id) => {
+        try {
+          const updated = await personalizationService.pauseScheduledNotification(id);
+          set((state) => ({
+            scheduledNotifications: state.scheduledNotifications.map((r) =>
+              r.id === id ? updated : r
+            ),
+          }));
+          return true;
+        } catch {
+          return false;
+        }
+      },
+
+      resumeScheduledNotification: async (id) => {
+        try {
+          const updated = await personalizationService.resumeScheduledNotification(id);
+          set((state) => ({
+            scheduledNotifications: state.scheduledNotifications.map((r) =>
+              r.id === id ? updated : r
+            ),
+          }));
+          return true;
+        } catch {
+          return false;
+        }
+      },
+
+      triggerScheduledNotificationNow: async (id) => {
+        try {
+          await personalizationService.triggerScheduledNotificationNow(id);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+
+      deleteScheduledNotification: async (id) => {
+        try {
+          await personalizationService.deleteScheduledNotification(id);
+          set((state) => ({
+            scheduledNotifications: state.scheduledNotifications.filter((r) => r.id !== id),
+          }));
+          return true;
+        } catch {
+          return false;
+        }
+      },
 
       fetchNotifications: async (
         userId: string,
@@ -310,6 +503,9 @@ export const useNotificationStore = create<NotificationState>()(
                 options?.category && options.category !== "all"
                   ? options.category
                   : undefined,
+              q: options?.q,
+              archived_only: options?.archivedOnly,
+              include_archived: options?.archivedOnly,
             });
             if (backendRes && Array.isArray(backendRes.items)) {
               const mapped = backendRes.items.map(mapBackendInboxItem);

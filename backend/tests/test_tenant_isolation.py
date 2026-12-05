@@ -294,24 +294,47 @@ async def test_create_booking_sets_server_resolved_tenant(
     client: AsyncClient,
     db_session: AsyncSession,
 ):
+    from app.models.itinerary import Itinerary
+
     u1 = await _create_user(db_session, "booker@shopnojatra.com")
     t1 = await _create_tenant(db_session, "Gamma Travel", "gamma-travel")
     await _add_membership(db_session, t1.id, u1, role="owner")
+    itin = Itinerary(
+        id=uuid.uuid4(),
+        creator_id=u1,
+        slug=f"tea-garden-tour-{uuid.uuid4().hex[:6]}",
+        cover_image="https://example.com/tea.jpg",
+        title="Tea Garden Tour",
+        start_location="Dhaka",
+        destination="Sylhet",
+        duration_days=3,
+        estimated_budget=100.0,
+        currency="BDT",
+    )
+    db_session.add(itin)
     await db_session.commit()
 
     jwt_u1 = make_test_jwt(u1, email="booker@shopnojatra.com", role="user")
 
+    quote_resp = await client.post(
+        "/api/v1/bookings/quotes",
+        json={"product_type": "tour", "product_id": str(itin.id), "quantity": 1},
+        headers={"Authorization": f"Bearer {jwt_u1}", "X-Tenant-Id": str(t1.id)},
+    )
+    assert quote_resp.status_code == 201, quote_resp.text
+    quote_id = quote_resp.json()["data"]["quote_id"]
+
     payload = {
+        "quote_id": quote_id,
         "product_type": "tour",
         "destination_city": "Sylhet",
         "number_of_guests": 2,
         "items": [
             {
                 "product_type": "tour",
-                "product_id": str(uuid.uuid4()),
+                "product_id": str(itin.id),
                 "product_name": "Tea Garden Tour",
                 "quantity": 1,
-                "unit_price": 100.0,
             }
         ],
         "passengers": [
@@ -354,24 +377,47 @@ async def test_booking_idempotency_duplicate_key_returns_existing(
     client: AsyncClient,
     db_session: AsyncSession,
 ):
+    from app.models.itinerary import Itinerary
+
     u1 = await _create_user(db_session, "idem@shopnojatra.com")
     t1 = await _create_tenant(db_session, "Idem Travel", "idem-travel")
     await _add_membership(db_session, t1.id, u1, role="owner")
+    itin = Itinerary(
+        id=uuid.uuid4(),
+        creator_id=u1,
+        slug=f"sundarbans-tour-{uuid.uuid4().hex[:6]}",
+        cover_image="https://example.com/sundarbans.jpg",
+        title="Sundarbans Tour",
+        start_location="Dhaka",
+        destination="Khulna",
+        duration_days=2,
+        estimated_budget=50.0,
+        currency="BDT",
+    )
+    db_session.add(itin)
     await db_session.commit()
 
     jwt_u1 = make_test_jwt(u1, email="idem@shopnojatra.com", role="user")
 
+    quote_resp = await client.post(
+        "/api/v1/bookings/quotes",
+        json={"product_type": "tour", "product_id": str(itin.id), "quantity": 1},
+        headers={"Authorization": f"Bearer {jwt_u1}", "X-Tenant-Id": str(t1.id)},
+    )
+    assert quote_resp.status_code == 201, quote_resp.text
+    quote_id = quote_resp.json()["data"]["quote_id"]
+
     payload = {
+        "quote_id": quote_id,
         "product_type": "tour",
         "destination_city": "Khulna",
         "number_of_guests": 1,
         "items": [
             {
                 "product_type": "tour",
-                "product_id": str(uuid.uuid4()),
+                "product_id": str(itin.id),
                 "product_name": "Sundarbans Tour",
                 "quantity": 1,
-                "unit_price": 50.0,
             }
         ],
         "passengers": [

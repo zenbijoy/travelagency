@@ -6,44 +6,88 @@ Enforces Zero-Trust token validation and cryptographic signature verification ac
 import hashlib
 import hmac
 import logging
+import time
 from typing import Any, Dict, Optional
 import httpx
 import jwt
-from jwt.exceptions import ExpiredSignatureError, InvalidTokenError, PyJWTError
+from jwt.exceptions import (
+    ExpiredSignatureError,
+    InvalidAudienceError,
+    InvalidIssuerError,
+    InvalidTokenError,
+    MissingRequiredClaimError,
+    PyJWTError,
+)
 
 from app.core.config import settings
 from app.core.exceptions import AuthenticationError
 
 logger = logging.getLogger(__name__)
 
-# Cached JWKS keys for RS256 verification
+# Cached JWKS keys for RS256 verification with bounded TTL
 _jwks_cache: Optional[Dict[str, Any]] = None
+_jwks_cache_fetched_at: float = 0.0
+_JWKS_CACHE_TTL_SECONDS: float = 300.0
+_ALLOWED_JWT_ALGORITHMS = {"HS256", "RS256", "ES256"}
 
 
-async def get_supabase_jwks() -> Optional[Dict[str, Any]]:
-    """Fetch and cache JWKS public keys from Supabase."""
-    global _jwks_cache
-    if _jwks_cache:
+def clear_jwks_cache() -> None:
+    """Clear cached JWKS keys (used during key rotation or tests)."""
+    global _jwks_cache, _jwks_cache_fetched_at
+    _jwks_cache = None
+    _jwks_cache_fetched_at = 0.0
+
+
+def _resolve_jwks_url() -> Optional[str]:
+    if settings.SUPABASE_JWKS_URL:
+        return settings.SUPABASE_JWKS_URL
+    if settings.ENVIRONMENT.lower() == "testing":
+        return None
+    if settings.SUPABASE_URL:
+        return f"{settings.SUPABASE_URL.rstrip('/')}/auth/v1/.well-known/jwks.json"
+    return None
+
+
+async def get_supabase_jwks(force_refresh: bool = False) -> Optional[Dict[str, Any]]:
+    """Fetch and cache JWKS public keys from Supabase with TTL and rotation refresh."""
+    global _jwks_cache, _jwks_cache_fetched_at
+
+    now = time.monotonic()
+    if (
+        not force_refresh
+        and _jwks_cache is not None
+        and (now - _jwks_cache_fetched_at) < _JWKS_CACHE_TTL_SECONDS
+    ):
         return _jwks_cache
 
-    if not settings.SUPABASE_JWKS_URL:
+    jwks_url = _resolve_jwks_url()
+    if not jwks_url:
         return None
 
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(settings.SUPABASE_JWKS_URL)
+            resp = await client.get(jwks_url)
             if resp.status_code == 200:
-                _jwks_cache = resp.json()
-                return _jwks_cache
+                data = resp.json()
+                if isinstance(data, dict) and isinstance(data.get("keys"), list):
+                    _jwks_cache = data
+                    _jwks_cache_fetched_at = time.monotonic()
+                    return _jwks_cache
+                logger.warning("Supabase JWKS response missing valid 'keys' array")
+            else:
+                logger.warning(f"Supabase JWKS fetch returned HTTP {resp.status_code}")
     except Exception as exc:
-        logger.warning(f"Failed to fetch Supabase JWKS from {settings.SUPABASE_JWKS_URL}: {exc}")
+        logger.warning(f"Failed to fetch Supabase JWKS from {jwks_url}: {exc}")
     return None
 
 
 async def decode_supabase_jwt(token: str) -> Dict[str, Any]:
     """
-    Validate and decode a Supabase Auth JWT.
-    Supports both HS256 (symmetric JWT secret) and RS256 (asymmetric JWKS).
+    Validate and decode a Supabase Auth JWT with Zero-Trust fail-closed semantics:
+    - RS256 MUST verify strictly via Supabase JWKS (fails closed if JWKS unavailable).
+    - HS256 verifies strictly via SUPABASE_JWT_SECRET (never mixed with RS256).
+    - Enforces issuer, audience, expiry (`exp`), and subject (`sub`) claims.
+    - Supports safe JWKS key rotation by refreshing once when an unseen `kid` arrives.
     """
     if not token or not isinstance(token, str):
         raise AuthenticationError("Missing or malformed Authorization token")
@@ -52,36 +96,74 @@ async def decode_supabase_jwt(token: str) -> Dict[str, Any]:
     if token.lower().startswith("bearer "):
         token = token[7:].strip()
 
+    if not token:
+        raise AuthenticationError("Missing or malformed Authorization token")
+
+    expected_issuer = settings.expected_jwt_issuer
+    expected_audience = settings.SUPABASE_JWT_AUDIENCE
+    decode_options = {
+        "require": ["exp", "sub", "iss", "aud"],
+        "verify_signature": True,
+        "verify_exp": True,
+        "verify_iss": True,
+        "verify_aud": True,
+    }
+
     try:
         unverified_header = jwt.get_unverified_header(token)
-        alg = unverified_header.get("alg", settings.SUPABASE_JWT_ALGORITHM)
+        alg = unverified_header.get("alg")
+
+        if not alg or alg not in _ALLOWED_JWT_ALGORITHMS:
+            raise AuthenticationError(f"Unsupported JWT algorithm: {alg}")
 
         if alg == "HS256":
+            if not settings.SUPABASE_JWT_SECRET:
+                raise AuthenticationError("HS256 verification secret is not configured")
             payload = jwt.decode(
                 token,
                 settings.SUPABASE_JWT_SECRET,
                 algorithms=["HS256"],
-                options={"verify_aud": False},
+                issuer=expected_issuer,
+                audience=expected_audience,
+                options=decode_options,
             )
-        elif alg == "RS256":
-            jwks = await get_supabase_jwks()
-            if jwks and "keys" in jwks:
-                kid = unverified_header.get("kid")
-                key_dict = next((k for k in jwks["keys"] if k.get("kid") == kid), jwks["keys"][0])
+        elif alg in ("RS256", "ES256"):
+            kid = unverified_header.get("kid")
+            if not kid or not isinstance(kid, str):
+                raise AuthenticationError(f"{alg} token missing required 'kid' header")
+
+            jwks = await get_supabase_jwks(force_refresh=False)
+            if not jwks or not jwks.get("keys"):
+                raise AuthenticationError(f"{alg} JWKS verification unavailable")
+
+            key_dict = next((k for k in jwks["keys"] if k.get("kid") == kid), None)
+            if key_dict is None:
+                # Attempt single cache refresh to handle safe Supabase key rotation
+                refreshed_jwks = await get_supabase_jwks(force_refresh=True)
+                if not refreshed_jwks or not refreshed_jwks.get("keys"):
+                    raise AuthenticationError(f"{alg} JWKS verification unavailable")
+                key_dict = next((k for k in refreshed_jwks["keys"] if k.get("kid") == kid), None)
+
+            if key_dict is None:
+                raise AuthenticationError(f"Unknown JWT signing key ('kid': {kid})")
+
+            if alg == "RS256":
+                if key_dict.get("kty") and key_dict.get("kty") != "RSA":
+                    raise AuthenticationError("Invalid JWK key type for RS256 verification")
                 public_key = jwt.algorithms.RSAAlgorithm.from_jwk(key_dict)
-                payload = jwt.decode(
-                    token,
-                    public_key,
-                    algorithms=["RS256"],
-                    options={"verify_aud": False},
-                )
             else:
-                payload = jwt.decode(
-                    token,
-                    settings.SUPABASE_JWT_SECRET,
-                    algorithms=["RS256", "HS256"],
-                    options={"verify_aud": False},
-                )
+                if key_dict.get("kty") and key_dict.get("kty") != "EC":
+                    raise AuthenticationError("Invalid JWK key type for ES256 verification")
+                public_key = jwt.algorithms.ECAlgorithm.from_jwk(key_dict)
+
+            payload = jwt.decode(
+                token,
+                public_key,
+                algorithms=[alg],
+                issuer=expected_issuer,
+                audience=expected_audience,
+                options=decode_options,
+            )
         else:
             raise AuthenticationError(f"Unsupported JWT algorithm: {alg}")
 
@@ -90,8 +172,16 @@ async def decode_supabase_jwt(token: str) -> Dict[str, Any]:
 
         return payload
 
+    except AuthenticationError:
+        raise
     except ExpiredSignatureError:
         raise AuthenticationError("Authentication token has expired")
+    except InvalidIssuerError:
+        raise AuthenticationError("Invalid JWT issuer")
+    except InvalidAudienceError:
+        raise AuthenticationError("Invalid JWT audience")
+    except MissingRequiredClaimError as exc:
+        raise AuthenticationError(f"JWT missing required claim: {exc.claim}")
     except (InvalidTokenError, PyJWTError) as exc:
         logger.warning(f"Supabase JWT validation failed: {exc}")
         raise AuthenticationError(f"Invalid authentication token: {str(exc)}")

@@ -30,6 +30,28 @@ CREATE TABLE IF NOT EXISTS public.group_members (
   PRIMARY KEY (trip_id, user_id)
 );
 
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'group_members' AND column_name = 'trip_id'
+  ) THEN
+    ALTER TABLE public.group_members DROP CONSTRAINT IF EXISTS group_members_pkey;
+    ALTER TABLE public.group_members ALTER COLUMN group_id DROP NOT NULL;
+    ALTER TABLE public.group_members ADD COLUMN IF NOT EXISTS id UUID DEFAULT gen_random_uuid();
+    UPDATE public.group_members SET id = gen_random_uuid() WHERE id IS NULL;
+    ALTER TABLE public.group_members ALTER COLUMN id SET NOT NULL;
+    ALTER TABLE public.group_members ADD PRIMARY KEY (id);
+    ALTER TABLE public.group_members ADD COLUMN IF NOT EXISTS trip_id UUID REFERENCES public.group_trips(id) ON DELETE CASCADE;
+    ALTER TABLE public.group_members ADD COLUMN IF NOT EXISTS display_name TEXT;
+    ALTER TABLE public.group_members DROP CONSTRAINT IF EXISTS group_members_role_check;
+    ALTER TABLE public.group_members ADD CONSTRAINT group_members_role_check CHECK (role IN ('owner', 'admin', 'member', 'editor', 'viewer'));
+    ALTER TABLE public.group_members DROP CONSTRAINT IF EXISTS group_members_user_id_fkey;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_group_members_group_user_unique ON public.group_members(group_id, user_id) WHERE group_id IS NOT NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_group_members_trip_user_unique ON public.group_members(trip_id, user_id) WHERE trip_id IS NOT NULL;
+  END IF;
+END $$;
+
 CREATE INDEX IF NOT EXISTS idx_group_members_user ON public.group_members(user_id);
 CREATE INDEX IF NOT EXISTS idx_group_members_trip ON public.group_members(trip_id);
 

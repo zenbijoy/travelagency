@@ -18,15 +18,18 @@ import {
 export const revalidate = 3600; // ISR 1 hour
 
 export default async function HomePage() {
-  const [destinations, hotels, tours] = await Promise.all([
+  const [destinationsResult, hotelsResult, toursResult] = await Promise.allSettled([
     getDestinations(),
     searchHotels(),
     getTours(),
   ]);
+  const destinations = destinationsResult.status === 'fulfilled' ? destinationsResult.value : [];
+  const hotels = hotelsResult.status === 'fulfilled' ? hotelsResult.value : [];
+  const tours = toursResult.status === 'fulfilled' ? toursResult.value : [];
 
   const featuredHotels = hotels.filter((h) => h.featured).slice(0, 3);
   const featuredTours = tours.slice(0, 3);
-  const trendingDestinations = destinations.slice(0, 4);
+  const editorialDestinations = destinations.slice(0, 4);
 
   return (
     <div className="flex flex-col">
@@ -122,10 +125,10 @@ export default async function HomePage() {
           <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-end">
             <div>
               <span className="text-xs font-bold uppercase tracking-wider text-gold-600 dark:text-gold-400">
-                Top Rated Getaways
+                Destination Guides
               </span>
               <h2 className="mt-1 font-heading text-3xl font-extrabold text-navy-900 dark:text-white sm:text-4xl">
-                Trending Destinations
+                Explore Bangladesh
               </h2>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
                 From the longest unbroken sea beach to valleys floating high in the clouds.
@@ -135,16 +138,16 @@ export default async function HomePage() {
               href="/destinations"
               className="group flex items-center gap-2 font-heading text-sm font-bold text-navy-900 hover:text-gold-600 dark:text-white dark:hover:text-gold-400"
             >
-              <span>View All 12 Destinations</span>
+              <span>View All Destinations</span>
               <ArrowRightIcon className="h-4 w-4 transition-transform group-hover:translate-x-1" />
             </Link>
           </div>
 
-          <div className="mt-10 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
-            {trendingDestinations.map((dest) => (
-              <DestinationCard key={dest.id} destination={dest} />
-            ))}
-          </div>
+          {editorialDestinations.length ? (
+            <div className="mt-10 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
+              {editorialDestinations.map((dest) => <DestinationCard key={dest.id} destination={dest} />)}
+            </div>
+          ) : <p role="status" className="mt-8 rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">Destination guides are temporarily unavailable. Please try again shortly.</p>}
         </div>
       </section>
 
@@ -160,7 +163,7 @@ export default async function HomePage() {
                 Hotels & Resorts
               </h2>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                Search hotel listings returned by connected services.
+                Search connected hotel listings by destination and travel dates.
               </p>
             </div>
             <Link
@@ -172,11 +175,9 @@ export default async function HomePage() {
             </Link>
           </div>
 
-          <div className="mt-10 grid grid-cols-1 gap-6 md:grid-cols-3">
-            {featuredHotels.map((hotel) => (
-              <HotelCard key={hotel.id} hotel={hotel} />
-            ))}
-          </div>
+          {featuredHotels.length ? <div className="mt-10 grid grid-cols-1 gap-6 md:grid-cols-3">
+            {featuredHotels.map((hotel) => <HotelCard key={hotel.id} hotel={hotel} />)}
+          </div> : <p className="mt-8 rounded-xl border border-slate-200 bg-slate-50 p-5 text-sm text-slate-600 dark:border-slate-800 dark:bg-slate-800 dark:text-slate-300">Search by city to check connected hotel listings and dates.</p>}
         </div>
       </section>
 
@@ -204,11 +205,11 @@ export default async function HomePage() {
             </Link>
           </div>
 
-          <div className="mt-10 grid grid-cols-1 gap-6 md:grid-cols-3">
+          {featuredTours.length ? <div className="mt-10 grid grid-cols-1 gap-6 md:grid-cols-3">
             {featuredTours.map((tour) => (
               <TourCard key={tour.id} tour={tour} />
             ))}
-          </div>
+          </div> : <p role="status" className="mt-8 rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">{toursResult.status === 'rejected' ? 'Published itineraries are temporarily unavailable.' : 'No published itineraries are available yet.'} <Link href="/tours" className="font-semibold underline">Check the tour listings</Link>.</p>}
         </div>
       </section>
 
@@ -220,10 +221,10 @@ export default async function HomePage() {
               The ShopnoJatra Difference
             </span>
             <h2 className="mt-2 font-heading text-3xl font-extrabold text-navy-900 dark:text-white sm:text-4xl">
-              Why Hundreds of Thousands Travel with Us
+              Plan a Trip Across Bangladesh
             </h2>
             <p className="mt-3 text-sm text-slate-600 dark:text-slate-400">
-              We combine enterprise travel tech with deep grassroots expertise across Bangladesh.
+              Explore destination guides and search current listings from connected travel services.
             </p>
           </div>
 
@@ -281,7 +282,7 @@ export default async function HomePage() {
               href="/flights"
               className="rounded-xl bg-gold-500 px-8 py-3.5 font-heading text-sm font-bold text-navy-950 shadow-lg transition hover:bg-gold-400"
             >
-              Book Flights Now
+              Search Flights
             </Link>
             <Link
               href="/destinations"

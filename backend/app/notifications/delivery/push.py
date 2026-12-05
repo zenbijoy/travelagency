@@ -160,7 +160,45 @@ class PushDeliveryAdapter(BaseDeliveryAdapter):
                 metadata={"mock": True},
             )
 
-        # 3. Live Expo Push API
+        # 3. Direct Firebase Cloud Messaging (FCM) dispatch
+        is_fcm_token = not token.startswith(("ExponentPushToken[", "ExpoPushToken["))
+        if is_fcm_token and getattr(settings, "FIREBASE_SERVER_KEY", None):
+            try:
+                fcm_headers = {
+                    "Authorization": f"key={settings.FIREBASE_SERVER_KEY}",
+                    "Content-Type": "application/json",
+                }
+                fcm_payload = {
+                    "to": token,
+                    "notification": {
+                        "title": title,
+                        "body": body,
+                        "sound": "default",
+                        "android_channel_id": kwargs.get("channel_id", "booking_updates"),
+                    },
+                    "data": {str(k): str(v) for k, v in payload_data.items()},
+                    "priority": "high",
+                }
+                async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+                    resp = await client.post("https://fcm.googleapis.com/fcm/send", json=fcm_payload, headers=fcm_headers)
+                now = datetime.now(timezone.utc)
+                if resp.status_code == 200:
+                    resp_json = resp.json()
+                    msg_id = str(resp_json.get("multicast_id") or f"fcm-{uuid.uuid4().hex[:12]}")
+                    return DeliveryResult(
+                        success=True,
+                        channel=self.channel,
+                        provider="firebase_fcm",
+                        recipient=token,
+                        provider_message_id=msg_id,
+                        status="sent",
+                        latency_ms=self._elapsed_ms(t0),
+                        sent_at=now,
+                    )
+            except Exception as fcm_err:
+                logger.warning(f"FCM direct dispatch error: {fcm_err}")
+
+        # 4. Live Expo Push API
         headers = {
             "Accept": "application/json",
             "Content-Type": "application/json",

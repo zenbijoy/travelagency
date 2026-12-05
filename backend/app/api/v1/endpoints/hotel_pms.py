@@ -22,7 +22,10 @@ from app.schemas.hotel_pms import (
     ExpressCheckinResponse,
     FolioResponse,
     HotelGuestKeyResponse,
+    HotelGuestDirectoryItem,
     HotelPmsAnalyticsResponse,
+    HotelReservationItem,
+    HotelStaffMemberItem,
     HousekeepingTaskCreateRequest,
     HousekeepingTaskResponse,
     HousekeepingTaskStatus,
@@ -411,6 +414,58 @@ async def get_pms_analytics(
     return await service.get_pms_analytics(hotel_id, current_user)
 
 
+@router.get(
+    "/{hotel_id}/reservations",
+    response_model=List[HotelReservationItem],
+    status_code=status.HTTP_200_OK,
+    summary="List hotel-scoped reservations with guest and room summaries",
+)
+async def list_hotel_reservations(
+    hotel_id: uuid.UUID,
+    status_filter: Optional[str] = Query(None),
+    search: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    service = HotelPMSService(db)
+    return await service.list_reservations(
+        hotel_id, current_user, status_filter=status_filter, search=search, limit=limit
+    )
+
+
+@router.get(
+    "/{hotel_id}/guests",
+    response_model=List[HotelGuestDirectoryItem],
+    status_code=status.HTTP_200_OK,
+    summary="List hotel-scoped guest directory",
+)
+async def list_hotel_guests(
+    hotel_id: uuid.UUID,
+    search: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    service = HotelPMSService(db)
+    return await service.list_guests(hotel_id, current_user, search=search, limit=limit)
+
+
+@router.get(
+    "/{hotel_id}/staff",
+    response_model=List[HotelStaffMemberItem],
+    status_code=status.HTTP_200_OK,
+    summary="List hotel staff directory",
+)
+async def list_hotel_staff(
+    hotel_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    service = HotelPMSService(db)
+    return await service.list_staff(hotel_id, current_user)
+
+
 # ============================================================================
 # 7. OTA CHANNEL FOUNDATION (provider-neutral inventory/rates/reservations)
 # ============================================================================
@@ -515,3 +570,251 @@ async def stage_ota_inventory(
         )
     await db.commit()
     return {"success": True, "staged_count": len(rows)}
+
+
+# ============================================================================
+# 8. HOUSEKEEPING STAFF ASSIGNMENT, ROOM BLOCKS & HOTEL PAYOUTS
+# ============================================================================
+
+@router.patch("/housekeeping/{task_id}/assign", response_model=HousekeepingTaskResponse, summary="Assign housekeeping staff to task")
+async def assign_housekeeping_staff(
+    task_id: uuid.UUID,
+    payload: Dict[str, Any],
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from datetime import datetime, timezone
+    from sqlalchemy import select
+    from app.core.exceptions import NotFoundError
+    from app.models.hotel_pms import HotelHousekeepingTask
+    from app.models.user import HotelStaff
+
+    task = (await db.execute(select(HotelHousekeepingTask).where(HotelHousekeepingTask.id == task_id))).scalar_one_or_none()
+    if not task:
+        raise NotFoundError("HotelHousekeepingTask", task_id)
+
+    service = HotelPMSService(db)
+    await service.verify_hotel_staff_access(task.hotel_id, current_user)
+
+    staff_id_raw = payload.get("staff_id")
+    if staff_id_raw:
+        staff_uuid = uuid.UUID(str(staff_id_raw))
+        staff = (
+            await db.execute(
+                select(HotelStaff).where(HotelStaff.id == staff_uuid, HotelStaff.hotel_id == task.hotel_id)
+            )
+        ).scalar_one_or_none()
+        if not staff:
+            raise NotFoundError("HotelStaff", staff_uuid)
+        task.assigned_staff_id = staff.id
+        task.assigned_user_id = staff.user_id
+
+    await db.commit()
+    await db.refresh(task)
+    return HousekeepingTaskResponse.model_validate(task)
+
+
+@router.get("/{hotel_id}/blocks", summary="List active room availability blocks")
+async def list_hotel_room_blocks(
+    hotel_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from sqlalchemy import select
+    from app.models.hotel_channel_manager import HotelDoubleBookingLock
+
+    service = HotelPMSService(db)
+    await service.verify_hotel_staff_access(hotel_id, current_user)
+    locks = (
+        await db.execute(
+            select(HotelDoubleBookingLock)
+            .where(
+                HotelDoubleBookingLock.hotel_id == hotel_id,
+                HotelDoubleBookingLock.locked_by_channel == "hotel_pms_block",
+                HotelDoubleBookingLock.lock_status == "active",
+            )
+            .order_by(HotelDoubleBookingLock.created_at.desc())
+        )
+    ).scalars().all()
+
+    return [
+        {
+            "id": str(l.id),
+            "room_unit_id": str(l.room_unit_id),
+            "start_date": l.check_in_date.isoformat(),
+            "end_date": l.check_out_date.isoformat(),
+            "reason": l.notes or l.external_booking_ref or "Maintenance / Manual Block",
+            "status": l.lock_status,
+        }
+        for l in locks
+    ]
+
+
+@router.post("/{hotel_id}/blocks", status_code=status.HTTP_201_CREATED, summary="Create a room availability block")
+async def create_hotel_room_block(
+    hotel_id: uuid.UUID,
+    payload: Dict[str, Any],
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from datetime import date as date_cls
+    from datetime import datetime, timezone
+    from sqlalchemy import select
+    from app.core.exceptions import NotFoundError
+    from app.models.hotel_channel_manager import HotelDoubleBookingLock
+    from app.models.hotel_pms import HotelRoomUnit
+
+    service = HotelPMSService(db)
+    await service.verify_hotel_staff_access(hotel_id, current_user)
+
+    room_unit_id = uuid.UUID(str(payload["room_unit_id"]))
+    unit = (
+        await db.execute(
+            select(HotelRoomUnit).where(HotelRoomUnit.id == room_unit_id, HotelRoomUnit.hotel_id == hotel_id)
+        )
+    ).scalar_one_or_none()
+    if not unit:
+        raise NotFoundError("HotelRoomUnit", room_unit_id)
+
+    start_d = date_cls.fromisoformat(str(payload["start_date"]))
+    end_d = date_cls.fromisoformat(str(payload["end_date"]))
+    reason = str(payload.get("reason") or "Manual Block")
+
+    lock = HotelDoubleBookingLock(
+        hotel_id=hotel_id,
+        room_unit_id=unit.id,
+        check_in_date=start_d,
+        check_out_date=end_d,
+        locked_by_channel="hotel_pms_block",
+        external_booking_ref=f"BLK-{uuid.uuid4().hex[:8].upper()}",
+        lock_status="active",
+        notes=reason,
+    )
+    unit.occupancy_status = "blocked"
+    db.add(lock)
+    await db.commit()
+    await db.refresh(lock)
+
+    return {
+        "id": str(lock.id),
+        "room_unit_id": str(unit.id),
+        "room_number": unit.room_number,
+        "start_date": start_d.isoformat(),
+        "end_date": end_d.isoformat(),
+        "reason": reason,
+        "status": "active",
+    }
+
+
+@router.delete("/blocks/{block_id}", summary="Release a room availability block")
+async def release_hotel_room_block(
+    block_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from datetime import datetime, timezone
+    from sqlalchemy import select
+    from app.core.exceptions import NotFoundError
+    from app.models.hotel_channel_manager import HotelDoubleBookingLock
+    from app.models.hotel_pms import HotelRoomUnit
+
+    lock = (
+        await db.execute(select(HotelDoubleBookingLock).where(HotelDoubleBookingLock.id == block_id))
+    ).scalar_one_or_none()
+    if not lock:
+        raise NotFoundError("HotelRoomBlock", block_id)
+
+    service = HotelPMSService(db)
+    await service.verify_hotel_staff_access(lock.hotel_id, current_user)
+
+    lock.lock_status = "released"
+    lock.released_at = datetime.now(timezone.utc)
+    if lock.room_unit_id:
+        unit = (
+            await db.execute(select(HotelRoomUnit).where(HotelRoomUnit.id == lock.room_unit_id))
+        ).scalar_one_or_none()
+        if unit and unit.occupancy_status == "blocked":
+            unit.occupancy_status = "vacant"
+
+    await db.commit()
+    return {"success": True, "released": True}
+
+
+@router.get("/{hotel_id}/payouts", summary="List hotel revenue payout requests")
+async def list_hotel_payouts(
+    hotel_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from sqlalchemy import select
+    from app.models.admin_ops import HotelPayoutRequest
+
+    service = HotelPMSService(db)
+    await service.verify_hotel_staff_access(hotel_id, current_user)
+    rows = (
+        await db.execute(
+            select(HotelPayoutRequest)
+            .where(HotelPayoutRequest.hotel_id == hotel_id)
+            .order_by(HotelPayoutRequest.created_at.desc())
+        )
+    ).scalars().all()
+
+    return [
+        {
+            "id": str(r.id),
+            "amount_bdt": r.amount_paisa / 100.0,
+            "channel": r.channel,
+            "account_reference": r.account_reference,
+            "payout_reference": r.payout_reference,
+            "status": r.status,
+            "created_at": r.created_at.isoformat(),
+        }
+        for r in rows
+    ]
+
+
+@router.post("/{hotel_id}/payouts", status_code=status.HTTP_201_CREATED, summary="Submit a hotel payout withdrawal request")
+async def create_hotel_payout(
+    hotel_id: uuid.UUID,
+    payload: Dict[str, Any],
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.core.exceptions import BadRequestError
+    from app.models.admin_ops import HotelPayoutRequest
+
+    service = HotelPMSService(db)
+    await service.verify_hotel_staff_access(hotel_id, current_user)
+
+    amount_bdt = float(payload.get("amount_bdt") or 0)
+    if amount_bdt <= 0:
+        raise BadRequestError("Payout amount must be greater than zero")
+
+    channel = str(payload.get("channel") or "bank").strip()
+    account_ref = str(payload.get("account_reference") or "").strip()
+    if not account_ref:
+        raise BadRequestError("Account reference is required")
+
+    ref = f"PO-HTL-{uuid.uuid4().hex[:6].upper()}"
+    req = HotelPayoutRequest(
+        hotel_id=hotel_id,
+        requested_by=current_user.id,
+        amount_paisa=int(round(amount_bdt * 100)),
+        channel=channel,
+        account_reference=account_ref,
+        payout_reference=ref,
+        status="processing",
+    )
+    db.add(req)
+    await db.commit()
+    await db.refresh(req)
+
+    return {
+        "id": str(req.id),
+        "amount_bdt": req.amount_paisa / 100.0,
+        "channel": req.channel,
+        "account_reference": req.account_reference,
+        "payout_reference": req.payout_reference,
+        "status": req.status,
+        "created_at": req.created_at.isoformat(),
+    }

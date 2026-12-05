@@ -5,7 +5,7 @@ Booking Domain Models and State Machine Entities.
 import uuid
 from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional
-from sqlalchemy import Date, DateTime, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Integer, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
 
@@ -49,6 +49,10 @@ class Booking(Base, TimestampMixin, UUIDMixin):
     )
     # Client nonce for idempotent booking creation (server-validated).
     idempotency_key: Mapped[Optional[str]] = mapped_column(Text, index=True, nullable=True)
+    # Server-issued quote redeemed to create this booking.
+    quote_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        ForeignKey("booking_quotes.id", ondelete="SET NULL"), unique=True, index=True, nullable=True
+    )
 
     items: Mapped[List["BookingItem"]] = relationship("BookingItem", back_populates="booking", cascade="all, delete-orphan")
     passengers: Mapped[List["BookingPassenger"]] = relationship("BookingPassenger", back_populates="booking", cascade="all, delete-orphan")
@@ -126,5 +130,36 @@ class BookingEvent(Base, UUIDMixin):
     )
 
     booking: Mapped["Booking"] = relationship("Booking", back_populates="events")
+
+
+class BookingQuote(Base, TimestampMixin, UUIDMixin):
+    """Server-generated, time-bounded, single-use booking price quote (exact integer paisa)."""
+    __tablename__ = "booking_quotes"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(index=True, nullable=False)
+    tenant_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        ForeignKey("tenants.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    product_type: Mapped[str] = mapped_column(Text, nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(index=True, nullable=False)
+    hotel_id: Mapped[Optional[uuid.UUID]] = mapped_column(index=True, nullable=True)
+    product_name: Mapped[str] = mapped_column(Text, nullable=False)
+    destination_city: Mapped[str] = mapped_column(Text, nullable=False)
+    origin_city: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    start_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    end_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    quantity: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    nights: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    unit_price_paisa: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    subtotal_paisa: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    tax_paisa: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    service_fee_paisa: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    total_paisa: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    currency: Mapped[str] = mapped_column(Text, default="BDT", nullable=False)
+    status: Mapped[str] = mapped_column(Text, default="active", nullable=False, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    redeemed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    redeemed_booking_id: Mapped[Optional[uuid.UUID]] = mapped_column(nullable=True, index=True)
+
 
 

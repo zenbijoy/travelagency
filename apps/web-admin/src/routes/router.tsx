@@ -19,6 +19,7 @@ import { RefundQueueTable } from '@/components/refunds/RefundQueueTable';
 import { RoleAssignmentsTable } from '@/components/rbac/RoleAssignmentsTable';
 import { AuditLogTable } from '@/components/rbac/AuditLogTable';
 import { SupplierMonitoringPanel } from '@/components/suppliers/SupplierMonitoringPanel';
+import { TourismImageApprovalDashboard } from '@/components/tourism/TourismImageApprovalDashboard';
 import { AdminLoginView } from '@/components/auth/AdminLoginView';
 import { useAuth } from '@/context/AuthContext';
 
@@ -108,6 +109,12 @@ const suppliersRoute = createRoute({
   component: SupplierMonitoringPanel
 });
 
+const tourismImagesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/tourism/images',
+  component: TourismImageApprovalDashboard
+});
+
 const routeTree = rootRoute.addChildren([
   indexRoute,
   agenciesRoute,
@@ -118,10 +125,14 @@ const routeTree = rootRoute.addChildren([
   refundsRoute,
   rolesRoute,
   auditRoute,
-  suppliersRoute
+  suppliersRoute,
+  tourismImagesRoute
 ]);
 
-export const router = createRouter({ routeTree });
+const basePath =
+  (((import.meta as unknown as { env?: Record<string, string | undefined> }).env?.BASE_URL) || '/').replace(/\/+$/, '') || '/';
+
+export const router = createRouter({ routeTree, basepath: basePath });
 
 declare module '@tanstack/react-router' {
   interface Register {

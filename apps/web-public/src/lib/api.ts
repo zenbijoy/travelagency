@@ -1,10 +1,11 @@
 import {
   ApiClientError,
   ShopnoJatraClient,
+  type DestinationApiItem,
   type HotelResponse,
   type StandardResponse,
+  type TourSummaryApiItem,
 } from "@shopnojatra/api-client";
-import { DESTINATIONS } from "./mock-data";
 import type {
   BookingReceipt,
   BookingSubmission,
@@ -15,6 +16,11 @@ import type {
 } from "../types";
 
 const API_BASE_URL =
+  (typeof window === "undefined"
+    ? process.env.INTERNAL_API_URL?.replace(/\/api\/v1\/?$/, "")
+    : window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1"
+      ? window.location.origin
+      : undefined) ||
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/api\/v1\/?$/, "") ||
   "http://localhost:8000";
 
@@ -40,7 +46,9 @@ function mapHotel(hotel: HotelResponse): Hotel {
     starRating: hotel.star_rating,
     reviewScore: hotel.review_score || 0,
     reviewCount: hotel.review_count || 0,
-    startingPriceBDT: hotel.rooms?.[0]?.base_price_per_night || 0,
+    startingPriceBDT: hotel.rooms?.find((room) => room.currency.toUpperCase() === "BDT")?.base_price_per_night || 0,
+    startingPriceValue: hotel.rooms?.[0]?.base_price_per_night || 0,
+    priceCurrency: hotel.rooms?.[0]?.currency.toUpperCase(),
     heroImage: hotel.hero_image || "/images/hotel-placeholder.svg",
     images: hotel.images?.length ? hotel.images : ["/images/hotel-placeholder.svg"],
     amenities: hotel.amenities || [],
@@ -60,6 +68,8 @@ function mapHotel(hotel: HotelResponse): Hotel {
       maxOccupancy: room.max_occupancy,
       sizeSqm: room.size_sqm,
       basePriceBDT: room.base_price_per_night,
+      basePriceValue: room.base_price_per_night,
+      priceCurrency: room.currency.toUpperCase(),
       amenities: room.amenities || [],
       images: room.images || [],
       availableUnits: room.is_available ? 1 : 0,
@@ -104,17 +114,17 @@ export async function searchFlights(params?: {
       departureTime: flight.departure_time,
       arrivalTime: flight.arrival_time,
       duration: `${Math.round(flight.duration_minutes / 60)}h`,
-      stops: 0,
-      cabinClass: "economy",
-      priceBDT: flight.base_price,
-      priceUSD: 0,
+      cabinClass: params.cabin_class,
+      priceBDT: flight.currency.toUpperCase() === "BDT" ? flight.base_price : 0,
+      priceValue: flight.base_price,
+      priceCurrency: flight.currency.toUpperCase(),
       refundable: flight.is_refundable,
       baggageAllowance: flight.baggage_allowance || "",
       seatsAvailable: flight.available_seats,
     }));
   } catch (error) {
     console.error("Flight search unavailable:", error);
-    return [];
+    throw error;
   }
 }
 
@@ -147,7 +157,7 @@ export async function searchHotels(params?: {
     return result.items.map(mapHotel);
   } catch (error) {
     console.error("Hotel search unavailable:", error);
-    return [];
+    throw error;
   }
 }
 
@@ -173,16 +183,149 @@ export async function getHotelById(id: string): Promise<Hotel | null> {
     });
   } catch (error) {
     console.error("Hotel detail unavailable:", error);
-    return null;
+    throw error;
   }
 }
 
-export async function getDestinations(): Promise<Destination[]> {
-  return DESTINATIONS;
+function mapDestination(item: DestinationApiItem): Destination {
+  return {
+    id: item.id,
+    slug: item.slug,
+    name: item.name,
+    bengaliName: item.bengali_name || item.name,
+    country: item.country,
+    tagline: item.tagline,
+    division: item.division,
+    category: item.category,
+    categories: item.categories || [item.category],
+    heroImage: item.hero_image,
+    gallery: item.gallery || [],
+    overview: item.overview,
+    bestTimeToVisit: item.best_time_to_visit,
+    estimatedBudgetMin: Number(item.estimated_budget_min || 0),
+    estimatedBudgetMax: Number(item.estimated_budget_max || 0),
+    currency: item.currency || "BDT",
+    highlights: item.highlights || [],
+    topAttractions: (item.top_attractions || []).map((a) => ({
+      name: a.name,
+      description: a.description,
+      image: a.image || item.hero_image,
+    })),
+    activities: item.activities || [],
+    tourCount: 0,
+    hotelCount: 0,
+    startingPriceBDT: Number(item.estimated_budget_min || 0),
+    featured: item.is_featured,
+    isPopular: item.is_popular,
+    isTrending: item.is_trending,
+    trendingRank: item.trending_rank ?? undefined,
+  };
 }
 
-export async function getDestinationBySlug(slug: string): Promise<Destination | null> {
-  return DESTINATIONS.find((destination) => destination.slug === slug) || null;
+export async function getDestinations(params?: {
+  search?: string;
+  category?: string;
+  country?: string;
+  division?: string;
+  featured?: boolean;
+  popular?: boolean;
+  trending?: boolean;
+  sort_by?: string;
+  page?: number;
+  page_size?: number;
+}): Promise<Destination[]> {
+  try {
+    const response = await customApiClient.discovery.listDestinations({
+      page_size: 50,
+      ...params,
+    });
+    const items = response.data?.items || [];
+    return items.map(mapDestination);
+  } catch (error) {
+    console.warn("Destinations API unavailable:", error);
+    return [];
+  }
+}
+
+export async function getDestinationBySlug(slug: string): Promise<
+  (Destination & { relatedTours?: Tour[]; relatedDestinations?: Destination[] }) | null
+> {
+  try {
+    const response = await customApiClient.discovery.getDestinationBySlug(slug);
+    if (response.data) {
+      return {
+        ...mapDestination(response.data),
+        relatedTours: (response.data.related_tours || []).map(mapSummaryTour),
+        relatedDestinations: (response.data.related_destinations || []).map(mapDestination),
+      };
+    }
+  } catch (error) {
+    console.warn(`Destination '${slug}' lookup failed:`, error);
+  }
+  return null;
+}
+
+function mapSummaryTour(item: TourSummaryApiItem): Tour {
+  return {
+    id: item.id,
+    slug: item.slug,
+    title: item.title,
+    subtitle: item.description || item.destination,
+    destinationSlug: item.destination.toLowerCase().replace(/\s+/g, "-"),
+    destinationName: item.destination,
+    durationDays: item.duration_days,
+    durationNights: Math.max(item.duration_days - 1, 0),
+    difficulty: item.difficulty_level,
+    startingPriceBDT: item.currency.toUpperCase() === "BDT" ? Number(item.estimated_budget) : 0,
+    startingPriceValue: Number(item.estimated_budget),
+    priceCurrency: item.currency.toUpperCase(),
+    heroImage: item.cover_image,
+    gallery: [],
+    overview: item.description || "",
+    itinerary: (item.days || []).map((day) => ({
+      day: day.day_number,
+      title: day.title,
+      description: day.notes || day.subtitle || "",
+      activities: (day.items || []).map((entry) => entry.title),
+      mealsIncluded: [],
+      overnightStay: undefined,
+    })),
+    inclusions: item.highlights || [],
+    exclusions: item.excluded_services || [],
+    rating: Number(item.rating || 0),
+    reviewCount: item.review_count || 0,
+    departureDates: [],
+    featured: item.is_featured,
+  };
+}
+
+export async function searchDiscoveryTours(params?: {
+  q?: string;
+  destination?: string;
+  travel_date?: string;
+  duration_min?: number;
+  duration_max?: number;
+  travelers?: number;
+  min_budget?: number;
+  max_budget?: number;
+  category?: string;
+  min_rating?: number;
+  available_only?: boolean;
+  agency?: string;
+  sort_by?: string;
+  page?: number;
+  page_size?: number;
+}) {
+  const response = await customApiClient.discovery.searchTours(params);
+  return {
+    items: (response.data?.items || []).map(mapSummaryTour),
+    total: response.data?.total || 0,
+    page: response.data?.page || 1,
+    pageSize: response.data?.page_size || 12,
+    totalPages: response.data?.total_pages || 1,
+    hasNext: Boolean(response.data?.has_next),
+    hasPrev: Boolean(response.data?.has_prev),
+  };
 }
 
 type ItineraryApiItem = {
@@ -219,14 +362,10 @@ function mapTour(item: ItineraryApiItem): Tour {
     destinationName: item.destination,
     durationDays: item.duration_days,
     durationNights: Math.max(item.duration_days - 1, 0),
-    difficulty:
-      item.difficulty_level === "challenging"
-        ? "Challenging"
-        : item.difficulty_level === "moderate"
-          ? "Moderate"
-          : "Easy",
-    groupSize: "Small group",
-    startingPriceBDT: item.estimated_budget,
+    difficulty: item.difficulty_level,
+    startingPriceBDT: item.currency.toUpperCase() === "BDT" ? item.estimated_budget : 0,
+    startingPriceValue: item.estimated_budget,
+    priceCurrency: item.currency.toUpperCase(),
     heroImage: item.cover_image,
     gallery: [],
     overview: item.description || "",
@@ -249,7 +388,7 @@ function mapTour(item: ItineraryApiItem): Tour {
 export async function getTours(destinationSlug?: string): Promise<Tour[]> {
   try {
     const destination = destinationSlug
-      ? DESTINATIONS.find((item) => item.slug === destinationSlug)?.name
+      ? destinationSlug.replace(/-/g, " ")
       : undefined;
     const response = await customApiClient.request<
       StandardResponse<ItineraryApiItem[]>
@@ -259,25 +398,113 @@ export async function getTours(destinationSlug?: string): Promise<Tour[]> {
     return (response.data || []).map(mapTour);
   } catch (error) {
     console.error("Tour marketplace unavailable:", error);
-    return [];
+    throw error;
   }
 }
 
 export async function getTourBySlug(slug: string): Promise<Tour | null> {
-  try {
-    const tours = await getTours();
-    return tours.find((tour) => tour.slug === slug || tour.id === slug) || null;
-  } catch {
-    return null;
+  const tours = await getTours();
+  return tours.find((tour) => tour.slug === slug || tour.id === slug) || null;
+}
+
+export async function downloadBookingTicketPdf(bookingId: string, bookingReference: string): Promise<void> {
+  if (typeof window === "undefined") return;
+  const { createSupabaseBrowserClient } = await import("./supabase-browser");
+  const supabase = createSupabaseBrowserClient();
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  if (!token) {
+    throw new Error("Please sign in to download your e-ticket.");
   }
+  const response = await fetch(`${API_BASE_URL}/api/v1/bookings/${bookingId}/ticket`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new Error("Unable to download travel voucher PDF.");
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `ticket-${bookingReference}.pdf`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }
 
 export async function submitBooking(
-  _submission: BookingSubmission,
+  submission: BookingSubmission & { quoteId?: string; roomId?: string },
 ): Promise<BookingReceipt> {
-  throw new ApiClientError(
-    501,
-    "Checkout requires a server-generated, verifiable price quote. This API currently accepts caller-supplied booking prices, so checkout is unavailable until that contract is added.",
-    null,
-  );
+  if (!submission.quoteId) {
+    throw new ApiClientError(
+      400,
+      "A server-generated quoteId from POST /api/v1/bookings/quotes is required before checkout.",
+      null,
+    );
+  }
+  const idempotencyKey =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `bk-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+  const allowedTypes = ["flight", "hotel", "tour", "activity", "transfer", "package"] as const;
+  type AllowedProductType = (typeof allowedTypes)[number];
+  const normalizedType: AllowedProductType = allowedTypes.includes(
+    submission.productType as AllowedProductType,
+  )
+    ? (submission.productType as AllowedProductType)
+    : "hotel";
+
+  const leadPassenger = submission.passengers[0];
+  const created = await customApiClient.bookings.create({
+    quote_id: submission.quoteId,
+    product_type: normalizedType,
+    destination_city: submission.destinationCity,
+    start_date: submission.startDate,
+    end_date: submission.endDate,
+    number_of_guests: submission.guestsCount,
+    items: [
+      {
+        product_type: normalizedType,
+        product_id: submission.roomId || submission.productId,
+        product_name: submission.productTitle,
+        quantity: submission.guestsCount,
+      },
+    ],
+    passengers: submission.passengers.map((p) => ({
+      first_name: p.firstName,
+      last_name: p.lastName,
+      email: p.email,
+      phone: p.phone,
+      passenger_type: p.passengerType,
+      passport_number: p.passportNumber,
+      seat_preference: p.seatPreference,
+    })),
+    idempotency_key: idempotencyKey,
+  });
+
+  if (!created?.success || !created.data) {
+    throw new ApiClientError(502, "Booking creation failed.", created);
+  }
+
+  return {
+    bookingId: created.data.id,
+    pnr: created.data.booking_reference,
+    confirmationCode: created.data.booking_reference,
+    productType: submission.productType,
+    productTitle: submission.productTitle,
+    customerName: leadPassenger
+      ? `${leadPassenger.firstName} ${leadPassenger.lastName}`.trim()
+      : "Traveler",
+    customerEmail: leadPassenger?.email || "",
+    customerPhone: leadPassenger?.phone || "",
+    travelDates: created.data.end_date
+      ? `${created.data.start_date || submission.startDate} to ${created.data.end_date}`
+      : created.data.start_date || submission.startDate,
+    totalAmountBDT: Number(created.data.final_price),
+    paymentMethod: submission.paymentMethod,
+    paymentStatus: created.data.status.toUpperCase() === "CONFIRMED" ? "CONFIRMED" : "PENDING",
+    bookedAt: created.data.created_at,
+  };
 }

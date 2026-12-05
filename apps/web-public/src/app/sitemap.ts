@@ -6,7 +6,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "") ||
     "https://shopnojatra.com";
   const destinations = await getDestinations();
-  const tours = await getTours();
+  let tours = [] as Awaited<ReturnType<typeof getTours>>;
+  try {
+    tours = await getTours();
+  } catch {
+    // Static routes and editorial destinations remain indexable during an API outage.
+  }
 
   const staticRoutes = [
     "",
@@ -15,6 +20,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     "/hotels",
     "/tours",
     "/flights",
+    "/planner",
     "/about",
     "/contact",
     "/privacy",

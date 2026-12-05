@@ -8,7 +8,12 @@ type Props = {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
-  const tour = await getTourBySlug(slug);
+  let tour;
+  try {
+    tour = await getTourBySlug(slug);
+  } catch {
+    return { title: 'Itinerary details unavailable | ShopnoJatra', robots: { index: false } };
+  }
   if (!tour) {
     return { title: 'Itinerary unavailable | ShopnoJatra', robots: { index: false } };
   }

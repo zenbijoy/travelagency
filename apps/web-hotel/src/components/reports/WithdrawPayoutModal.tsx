@@ -15,9 +15,9 @@ export const WithdrawPayoutModal: React.FC<WithdrawPayoutModalProps> = ({
   availableBalanceBdt,
   onConfirmPayout,
 }) => {
-  const [amount, setAmount] = useState('50000');
+  const [amount, setAmount] = useState(String(Math.min(50000, Math.max(1000, availableBalanceBdt || 1000))));
   const [channel, setChannel] = useState<'bkash' | 'nagad' | 'bank'>('bank');
-  const [accountNumber, setAccountNumber] = useState('110-2918-382910-01 (BRAC Bank)');
+  const [accountNumber, setAccountNumber] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   const withdrawAmount = parseFloat(amount) || 0;
@@ -91,9 +91,7 @@ export const WithdrawPayoutModal: React.FC<WithdrawPayoutModalProps> = ({
                 key={ch}
                 onClick={() => {
                   setChannel(ch);
-                  if (ch === 'bkash') setAccountNumber('+880 1711 000000 (Merchant)');
-                  else if (ch === 'nagad') setAccountNumber('+880 1819 000000 (Merchant)');
-                  else setAccountNumber('110-2918-382910-01 (BRAC Bank)');
+                  setAccountNumber('');
                 }}
                 className={`py-2 px-3 rounded-xl text-xs font-semibold capitalize border transition-all ${
                   channel === ch

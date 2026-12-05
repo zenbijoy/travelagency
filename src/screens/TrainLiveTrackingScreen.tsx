@@ -40,6 +40,7 @@ import {
   LiveTravelMap3DRef,
 } from "../components/tracking/LiveTravelMap3D";
 import { colors } from "../theme/colors";
+import { transitTelemetryService, TelemetryGpsUpdate } from "../services/transitTelemetryService";
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get("window");
 
@@ -95,6 +96,28 @@ export const TrainLiveTrackingScreen: React.FC = () => {
     }, 1200);
 
     return () => clearInterval(timer);
+  }, [selectedTrain.trainNumber]);
+
+  // Real-time WebSocket GPS Telemetry Sync
+  useEffect(() => {
+    const tracking = transitTelemetryService.connectLiveTracking(
+      "transit",
+      selectedTrain.trainNumber,
+      (update: TelemetryGpsUpdate) => {
+        if (update.latitude && update.longitude) {
+          setLivePos((prev) => ({
+            ...prev,
+            latitude: update.latitude,
+            longitude: update.longitude,
+            speedKmh: update.speed_kmh || prev.speedKmh,
+          }));
+        }
+      }
+    );
+
+    return () => {
+      tracking.disconnect();
+    };
   }, [selectedTrain.trainNumber]);
 
   // Handle "I'm on board / আমি ট্রেনে আছি" Crowdsource GPS synchronization

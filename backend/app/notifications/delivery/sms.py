@@ -1,6 +1,10 @@
 """
-SMS Delivery Adapter (Bangladesh E.164 Normalization / Gateway / Safe Dev Mock).
+SMS Delivery Adapter (Bangladesh E.164 Normalization / Gateway / Grameenphone & Banglalink API).
 Zero external credentials required in test and local development modes.
+Supports intelligent operator routing:
+- Grameenphone (017, 013) -> GP Corporate ECMS Gateway
+- Banglalink (019, 014) -> Banglalink Enterprise VAS Gateway
+- Robi / Airtel (018, 016) & Teletalk (015) -> Interoperable fallback
 """
 
 import logging
@@ -44,10 +48,28 @@ def normalize_phone_e164(phone: str, default_country_code: str = "+880") -> Opti
     return raw
 
 
+def detect_operator(phone: str) -> str:
+    """
+    Detect Bangladesh telecom operator from phone number prefix.
+    Returns: 'grameenphone', 'banglalink', 'robi', 'teletalk', or 'unknown'.
+    """
+    normalized = normalize_phone_e164(phone) or phone
+    clean = re.sub(r"^\+880", "0", normalized)
+    if clean.startswith(("017", "013")):
+        return "grameenphone"
+    elif clean.startswith(("019", "014")):
+        return "banglalink"
+    elif clean.startswith(("018", "016")):
+        return "robi"
+    elif clean.startswith("015"):
+        return "teletalk"
+    return "unknown"
+
+
 class SmsDeliveryAdapter(BaseDeliveryAdapter):
     """
-    SMS gateway adapter with E.164 normalization, custom driver injection,
-    and zero-credential dev/test mocking.
+    Multi-operator SMS gateway adapter supporting Grameenphone Corporate SMS API,
+    Banglalink Enterprise VAS Gateway, custom injected drivers, and dev mocking.
     """
 
     channel = "sms"
@@ -68,7 +90,9 @@ class SmsDeliveryAdapter(BaseDeliveryAdapter):
                 not settings.SMS_GATEWAY_API_KEY
                 or settings.SMS_GATEWAY_API_KEY in ("mock-sms-gateway-key", "your-sms-gateway-key")
             )
-            self.mock_mode = env in ("test", "testing") or no_creds
+            has_gp = bool(settings.GP_SMS_USERNAME and settings.GP_SMS_PASSWORD)
+            has_bl = bool(settings.BANGLALINK_SMS_USER and settings.BANGLALINK_SMS_PASSWORD)
+            self.mock_mode = env in ("test", "testing") or (no_creds and not has_gp and not has_bl)
         self.timeout_seconds = timeout_seconds
         self.dispatches: List[Dict[str, Any]] = []
         self._healthy = True
@@ -98,13 +122,14 @@ class SmsDeliveryAdapter(BaseDeliveryAdapter):
                 error_message=f"Invalid E.164 phone number: {recipient!r}",
             )
 
+        operator = detect_operator(normalized)
         payload_data = dict(data or {})
         sms_text = kwargs.get("sms_text") or payload_data.get("sms_text")
         if not sms_text:
             sms_text = f"{title}: {body}" if title and title not in body else (body or title)
         sms_text = str(sms_text).strip()[:480]
 
-        # 1. Custom injected driver
+        # 1. Custom injected driver (for unit tests)
         if self.driver is not None:
             try:
                 msg_id = await self.driver.send(normalized, sms_text)
@@ -119,6 +144,7 @@ class SmsDeliveryAdapter(BaseDeliveryAdapter):
                     latency_ms=self._elapsed_ms(t0),
                     sent_at=now,
                     delivered_at=now,
+                    metadata={"operator": operator},
                 )
             except Exception as exc:
                 logger.error(f"SMS driver failure for {normalized}: {exc}")
@@ -133,38 +159,103 @@ class SmsDeliveryAdapter(BaseDeliveryAdapter):
                     error_message=str(exc),
                 )
 
-        # 2. Safe Dev/Test Mock
+        # 2. Safe Dev/Test Mock (logs operator detected & exact SMS text)
         if self.mock_mode:
             now = datetime.now(timezone.utc)
-            msg_id = f"sms-gw-{uuid.uuid4().hex[:12]}"
+            msg_id = f"sms-{operator[:2]}-{uuid.uuid4().hex[:10]}"
             self.dispatches.append({
                 "message_id": msg_id,
                 "phone": normalized,
+                "operator": operator,
                 "message": sms_text,
                 "data": payload_data,
                 "timestamp": now,
             })
-            logger.info(f"[DEV MOCK] Simulated SMS to {normalized}: '{sms_text}'")
+            logger.info(f"[{operator.upper()} SMS MOCK] Sent to {normalized}: '{sms_text}' (ID: {msg_id})")
             return DeliveryResult(
                 success=True,
                 channel=self.channel,
-                provider="mock_sms_gateway",
+                provider=f"{operator}_api_mock" if operator != "unknown" else "mock_sms_gateway",
                 recipient=normalized,
                 provider_message_id=msg_id,
                 status="delivered",
                 latency_ms=self._elapsed_ms(t0),
                 sent_at=now,
                 delivered_at=now,
-                metadata={"mock": True},
+                metadata={"mock": True, "operator": operator},
             )
 
-        # 3. Live SMS gateway HTTP dispatch
+        # 3. Live Grameenphone Corporate SMS API Dispatch
+        if operator == "grameenphone" and settings.GP_SMS_USERNAME and settings.GP_SMS_PASSWORD:
+            try:
+                gp_payload = {
+                    "username": settings.GP_SMS_USERNAME,
+                    "password": settings.GP_SMS_PASSWORD,
+                    "apicode": "1",
+                    "msisdn": normalized.replace("+", ""),
+                    "countrycode": "880",
+                    "cli": settings.GP_SMS_SENDER_ID,
+                    "messagetype": "1",
+                    "message": sms_text,
+                    "messageid": str(uuid.uuid4().int)[:10],
+                }
+                async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+                    resp = await client.post(settings.GP_SMS_API_URL, json=gp_payload)
+                now = datetime.now(timezone.utc)
+                if resp.status_code in (200, 201):
+                    data = resp.json() if resp.content else {}
+                    msg_id = str(data.get("messageid") or f"gp-{uuid.uuid4().hex[:10]}")
+                    return DeliveryResult(
+                        success=True,
+                        channel=self.channel,
+                        provider="grameenphone_api",
+                        recipient=normalized,
+                        provider_message_id=msg_id,
+                        status="sent",
+                        latency_ms=self._elapsed_ms(t0),
+                        sent_at=now,
+                        metadata={"operator": operator},
+                    )
+            except Exception as exc:
+                logger.warning(f"Grameenphone API dispatch failed, trying fallback: {exc}")
+
+        # 4. Live Banglalink Enterprise VAS Gateway Dispatch
+        if operator == "banglalink" and settings.BANGLALINK_SMS_USER and settings.BANGLALINK_SMS_PASSWORD:
+            try:
+                bl_params = {
+                    "userID": settings.BANGLALINK_SMS_USER,
+                    "passwd": settings.BANGLALINK_SMS_PASSWORD,
+                    "msisdn": normalized.replace("+", ""),
+                    "message": sms_text,
+                    "sid": settings.BANGLALINK_SMS_SID,
+                }
+                async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+                    resp = await client.get(settings.BANGLALINK_SMS_API_URL, params=bl_params)
+                now = datetime.now(timezone.utc)
+                if resp.status_code == 200:
+                    msg_id = f"bl-{uuid.uuid4().hex[:10]}"
+                    return DeliveryResult(
+                        success=True,
+                        channel=self.channel,
+                        provider="banglalink_api",
+                        recipient=normalized,
+                        provider_message_id=msg_id,
+                        status="sent",
+                        latency_ms=self._elapsed_ms(t0),
+                        sent_at=now,
+                        metadata={"operator": operator},
+                    )
+            except Exception as exc:
+                logger.warning(f"Banglalink API dispatch failed, trying fallback: {exc}")
+
+        # 5. Unified Gateway Fallback
         try:
             payload = {
                 "api_key": settings.SMS_GATEWAY_API_KEY,
                 "sender_id": settings.SMS_SENDER_ID,
                 "recipient": normalized,
                 "message": sms_text,
+                "operator": operator,
             }
             async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
                 resp = await client.post(settings.SMS_GATEWAY_URL, json=payload)
@@ -181,6 +272,7 @@ class SmsDeliveryAdapter(BaseDeliveryAdapter):
                     status="sent",
                     latency_ms=self._elapsed_ms(t0),
                     sent_at=now,
+                    metadata={"operator": operator},
                 )
             return DeliveryResult(
                 success=False,

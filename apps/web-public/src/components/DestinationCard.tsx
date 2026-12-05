@@ -3,13 +3,13 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { Destination } from '../types';
 import { MapPinIcon, ArrowRightIcon } from './icons';
+import { DiscoveryActions } from './DiscoveryActions';
+import { destinationToSavedItem } from '../lib/discovery';
 
 export function DestinationCard({ destination }: { destination: Destination }) {
   return (
-    <Link
-      href={`/destinations/${destination.slug}`}
-      className="group relative flex flex-col overflow-hidden rounded-3xl bg-slate-900 shadow-md transition-all duration-300 hover:-translate-y-1.5 hover:shadow-xl"
-    >
+    <div className="group relative flex flex-col overflow-hidden rounded-3xl bg-slate-900 shadow-md transition-all duration-300 hover:-translate-y-1.5 hover:shadow-xl">
+      <Link href={`/destinations/${destination.slug}`} className="flex flex-1 flex-col">
       {/* Background Image with Gradient Overlay */}
       <div className="relative aspect-[4/5] w-full overflow-hidden">
         <Image
@@ -27,11 +27,6 @@ export function DestinationCard({ destination }: { destination: Destination }) {
         <span className="rounded-full bg-white/20 px-3 py-1 text-xs font-bold text-white backdrop-blur-md">
           {destination.category}
         </span>
-        {destination.trendingRank && (
-          <span className="rounded-full bg-gold-500 px-2.5 py-0.5 text-xs font-extrabold text-navy-950">
-            #{destination.trendingRank} Trending
-          </span>
-        )}
       </div>
 
       {/* Bottom Content */}
@@ -57,6 +52,10 @@ export function DestinationCard({ destination }: { destination: Destination }) {
           </span>
         </div>
       </div>
-    </Link>
+      </Link>
+      <div className="absolute right-3 top-12 z-10">
+        <DiscoveryActions item={destinationToSavedItem(destination)} compact />
+      </div>
+    </div>
   );
 }

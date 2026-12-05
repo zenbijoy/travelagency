@@ -95,3 +95,40 @@ def send_sms_otp_task(phone: str, otp_code: str) -> bool:
     """Celery background task for SMS OTP delivery."""
     message = f"Your {settings.COMPANY_NAME} verification OTP is: {otp_code}. Valid for 5 minutes. Do not share this code."
     return send_sms_sync(phone, message)
+
+
+async def process_notification_outbox_async(
+    session=None,
+    batch_size: int = 50,
+    now_utc=None,
+) -> Dict[str, Any]:
+    """Drain pending/due notification_outbox rows through OutboxWorkerProcessor."""
+    from app.core.database import AsyncSessionLocal
+    from app.notifications.worker.processor import OutboxWorkerProcessor
+
+    processor = OutboxWorkerProcessor(batch_size=batch_size)
+    if session is not None:
+        summary = await processor.process_batch(
+            session,
+            limit=batch_size,
+            now_utc=now_utc,
+            commit=True,
+        )
+        return summary.model_dump()
+
+    async with AsyncSessionLocal() as db:
+        summary = await processor.process_batch(
+            db,
+            limit=batch_size,
+            now_utc=now_utc,
+            commit=True,
+        )
+        return summary.model_dump()
+
+
+@celery_app.task(name="process_notification_outbox_task")
+def process_notification_outbox_task(batch_size: int = 50) -> Dict[str, Any]:
+    """Periodic Celery task polling notification_outbox and dispatching notifications."""
+    from app.tasks.travel_automation_tasks import _run_async
+
+    return _run_async(lambda: process_notification_outbox_async(batch_size=batch_size))

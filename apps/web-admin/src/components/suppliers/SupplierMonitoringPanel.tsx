@@ -64,7 +64,7 @@ export const SupplierMonitoringPanel: React.FC = () => {
       addToast({
         type: updated.circuitBreakerOpen ? 'warning' : 'success',
         title: updated.circuitBreakerOpen ? 'Circuit Breaker Tripped' : 'Circuit Breaker Reset',
-        message: `${updated.name} traffic route has been ${updated.circuitBreakerOpen ? 'diverted to fallback' : 'restored to primary'}.`
+        message: `${updated.name || targetSupplier.name} traffic route has been ${updated.circuitBreakerOpen ? 'diverted to fallback' : 'restored to primary'}.`
       });
       setTargetSupplier(null);
       loadSuppliers();

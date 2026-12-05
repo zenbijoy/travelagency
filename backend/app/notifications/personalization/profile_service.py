@@ -1106,6 +1106,13 @@ class UserProfileService:
             "quiet_hours_end",
             "timezone",
             "frequency_cap_marketing_per_day",
+            "auto_trip_reminders",
+            "auto_checkin_reminders",
+            "auto_price_drop_alerts",
+            "auto_abandoned_search",
+            "auto_weather_alerts",
+            "auto_digest_enabled",
+            "auto_reminder_offsets_minutes",
         )
         notif_changed = False
         for fld in notif_fields:
@@ -1276,6 +1283,16 @@ class UserProfileService:
                 "quiet_hours_end": notif_pref.quiet_hours_end,
                 "timezone": notif_pref.timezone,
                 "frequency_cap_marketing_per_day": notif_pref.frequency_cap_marketing_per_day,
+                "auto_trip_reminders": bool(getattr(notif_pref, "auto_trip_reminders", True)),
+                "auto_checkin_reminders": bool(getattr(notif_pref, "auto_checkin_reminders", True)),
+                "auto_price_drop_alerts": bool(getattr(notif_pref, "auto_price_drop_alerts", True)),
+                "auto_abandoned_search": bool(getattr(notif_pref, "auto_abandoned_search", True)),
+                "auto_weather_alerts": bool(getattr(notif_pref, "auto_weather_alerts", True)),
+                "auto_digest_enabled": bool(getattr(notif_pref, "auto_digest_enabled", True)),
+                "auto_reminder_offsets_minutes": list(
+                    getattr(notif_pref, "auto_reminder_offsets_minutes", None)
+                    or [10080, 4320, 1440, 120]
+                ),
             },
             "updated_at": profile.updated_at,
         }

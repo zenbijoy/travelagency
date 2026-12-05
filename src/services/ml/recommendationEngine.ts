@@ -168,6 +168,20 @@ export const DEFAULT_TAXONOMY: RecommendationFeatureTaxonomy = {
   cancellation_flexibility: 0.7,
 };
 
+export interface ScoreBreakdown {
+  content_similarity: number;
+  semantic_similarity: number;
+  bm25_lexical_score: number;
+  rrf_fusion_score: number;
+  collaborative_score: number;
+  thompson_bandit_score: number;
+  linucb_contextual_score: number;
+  budget_elasticity: number;
+  weather_suitability: number;
+  geo_proximity_score: number;
+  vibe_authenticity: number;
+}
+
 export interface ScoredRecommendation {
   id: string;
   name: string;
@@ -178,6 +192,15 @@ export interface ScoredRecommendation {
   content_similarity: number;
   collaborative_score: number;
   bandit_boost: number;
+  semantic_score?: number;
+  bm25_score?: number;
+  linucb_score?: number;
+  weather_score?: number;
+  weather_advisory?: string | null;
+  distance_km?: number | null;
+  duration_days?: number | null;
+  highlights?: string[];
+  score_breakdown?: ScoreBreakdown;
   match_reasons: string[];
   price: number;
   rating: number;
@@ -195,7 +218,17 @@ export interface RecommendationRequest {
   is_cold_start?: boolean;
   preferred_regions?: string[];
   collaborative_history?: string[];
+  natural_query?: string;
+  origin_city?: string;
+  origin_lat?: number;
+  origin_lon?: number;
+  travel_date?: string;
+  duration_days?: number;
+  max_price?: number;
+  travelers_count?: number;
   enable_diversity?: boolean;
+  diversity_lambda?: number;
+  enable_weather_enrichment?: boolean;
 }
 
 export interface RecommendationResponse {
@@ -206,7 +239,24 @@ export interface RecommendationResponse {
   top_bandit_arm?: string;
   latency_ms: number;
   engine_version: string;
+  parsed_intent?: Record<string, any> | null;
+  microservices_used?: string[];
   source: "network" | "cache" | "offline_heuristics";
+}
+
+export interface MicroserviceHealthItem {
+  name: string;
+  tier: string;
+  status: string;
+  free_oss: boolean;
+  endpoint?: string | null;
+  latency_ms?: number | null;
+  details?: string | null;
+}
+
+export interface MicroservicesHealthResponse {
+  overall_status: string;
+  services: MicroserviceHealthItem[];
 }
 
 export interface BanditArmState {
@@ -778,6 +828,126 @@ const RAW_OFFLINE_CATALOG: Omit<LocalCatalogRecord, "rawVector" | "unitVector">[
       adventure_index: 0.8,
     },
   },
+  {
+    id: "tour-coxs-bazar-parasailing-luxury",
+    name: "Cox's Bazar Coastal Luxury Escape & Parasailing",
+    item_type: "tour",
+    city: "Cox's Bazar",
+    region: "coxs_bazar",
+    description: "3-day guided coastal tour with private AC transfers, beachfront resort stay, and tandem parasailing.",
+    price: 14500,
+    rating: 4.9,
+    reviews_count: 315,
+    image_url: "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=800",
+    tags: ["luxury", "beach", "parasailing", "couple", "honeymoon", "seafood"],
+    features: {
+      budget_affinity: 0.82,
+      companion_type: 0.25,
+      adventure_index: 0.68,
+      relaxation_wellness_affinity: 0.88,
+      culinary_food_affinity: 0.9,
+    },
+  },
+  {
+    id: "tour-sreemangal-tea-rainforest",
+    name: "Sreemangal Lawachara Rainforest & Tea Cycling Retreat",
+    item_type: "tour",
+    city: "Sreemangal",
+    region: "sylhet",
+    description: "2-day tranquil eco-tour through Lawachara rainforest, Baikka Beel bird sanctuary, and tea trails.",
+    price: 5800,
+    rating: 4.9,
+    reviews_count: 410,
+    image_url: "https://images.unsplash.com/photo-1501785888041-af3ef285b470?w=800",
+    tags: ["quiet", "serene", "tea_garden", "rainforest", "cycling", "eco", "family"],
+    features: {
+      nature_vs_urban_affinity: 0.08,
+      adventure_index: 0.6,
+      relaxation_wellness_affinity: 0.92,
+      cultural_heritage_affinity: 0.78,
+      budget_affinity: 0.48,
+      has_children: 0.7,
+    },
+  },
+  {
+    id: "tour-bandarban-debotakhum-kayak",
+    name: "Debotakhum Gorge Bamboo Rafting & Scenic Hill Tour",
+    item_type: "tour",
+    city: "Bandarban",
+    region: "bandarban",
+    description: "Guided canyon rafting through crystal-clear emerald waters of Debotakhum in Roangchhari.",
+    price: 3900,
+    rating: 4.8,
+    reviews_count: 295,
+    image_url: "https://images.unsplash.com/photo-1501785888041-af3ef285b470?w=800",
+    tags: ["canyon", "rafting", "kayak", "waterfall", "adventure", "budget"],
+    features: {
+      adventure_index: 0.92,
+      nature_vs_urban_affinity: 0.03,
+      relaxation_wellness_affinity: 0.62,
+      budget_affinity: 0.32,
+    },
+  },
+  {
+    id: "tour-saint-martins-coral-snorkeling",
+    name: "Saint Martin's & Chera Dwip Coral Snorkeling Expedition",
+    item_type: "tour",
+    city: "Saint Martin",
+    region: "saint_martins",
+    description: "Guided Bay of Bengal cruise, Chera Dwip reef snorkeling, and sunset coral beach seafood feast.",
+    price: 8900,
+    rating: 4.8,
+    reviews_count: 460,
+    image_url: "https://images.unsplash.com/photo-1519046904884-53103b34b206?w=800",
+    tags: ["snorkeling", "island", "cruise", "seafood", "beach", "adventure"],
+    features: {
+      budget_affinity: 0.62,
+      adventure_index: 0.82,
+      relaxation_wellness_affinity: 0.88,
+      culinary_food_affinity: 0.92,
+      nature_vs_urban_affinity: 0.08,
+    },
+  },
+  {
+    id: "tour-kuakata-sunrise-sunset",
+    name: "Kuakata Dual Sunrise-Sunset & Fatrar Char Boat Tour",
+    item_type: "tour",
+    city: "Kuakata",
+    region: "kuakata",
+    description: "2-day coastal retreat featuring sunrise, sunset, and mangrove island hopping.",
+    price: 4800,
+    rating: 4.6,
+    reviews_count: 210,
+    image_url: "https://images.unsplash.com/photo-1519046904884-53103b34b206?w=800",
+    tags: ["beach", "sunrise", "sunset", "quiet", "family", "budget"],
+    features: {
+      budget_affinity: 0.38,
+      companion_type: 0.5,
+      has_children: 0.75,
+      relaxation_wellness_affinity: 0.85,
+      nature_vs_urban_affinity: 0.15,
+    },
+  },
+  {
+    id: "tour-paharpur-heritage-trail",
+    name: "Paharpur Buddhist Vihara & Mahasthangarh Heritage Trail",
+    item_type: "tour",
+    city: "Rajshahi",
+    region: "rajshahi",
+    description: "2-day UNESCO archaeological tour exploring Somapura Mahavihara and Puthia temples.",
+    price: 4500,
+    rating: 4.7,
+    reviews_count: 185,
+    image_url: "https://images.unsplash.com/photo-1582650625119-3a31f8fa2699?w=800",
+    tags: ["unesco", "heritage", "history", "archaeology", "cultural", "budget", "family"],
+    features: {
+      budget_affinity: 0.35,
+      companion_type: 0.5,
+      has_children: 0.6,
+      cultural_heritage_affinity: 0.98,
+      relaxation_wellness_affinity: 0.7,
+    },
+  },
 ];
 
 // Pre-calculate raw and unit Float64Array vectors once at module load
@@ -881,6 +1051,8 @@ export class RecommendationEngine {
     const coldStart = req.is_cold_start ? "1" : "0";
     const history = (req.collaborative_history || []).slice().sort().join(",");
     const regions = (req.preferred_regions || []).slice().sort().join(",");
+    const query = (req.natural_query || "").trim().toLowerCase();
+    const extras = `${req.origin_city || ""}:${req.max_price || ""}:${req.duration_days || ""}`;
 
     let sfHash = 0;
     if (req.session_features) {
@@ -891,7 +1063,55 @@ export class RecommendationEngine {
         Math.round((sf.relaxation_wellness_affinity || 0) * 100) * 100;
     }
 
-    return `${userId}:${itemType}:${limit}:${coldStart}:${history}:${regions}:${sfHash}`;
+    return `${userId}:${itemType}:${limit}:${coldStart}:${history}:${regions}:${query}:${extras}:${sfHash}`;
+  }
+
+  /**
+   * Lightweight bilingual Banglish/English intent parser for offline heuristics.
+   */
+  private parseNaturalQueryIntent(query?: string): {
+    tokens: string[];
+    inferredFeatures: Partial<RecommendationFeatureTaxonomy>;
+    inferredRegions: string[];
+  } {
+    if (!query || !query.trim()) {
+      return { tokens: [], inferredFeatures: {}, inferredRegions: [] };
+    }
+    const lower = query.toLowerCase();
+    const tokens = lower.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((t) => t.length >= 2);
+    const inferredFeatures: Partial<RecommendationFeatureTaxonomy> = {};
+    const inferredRegions: string[] = [];
+
+    if (/\b(quiet|peaceful|serene|shanto|nirbili|romantic|honeymoon|relax)\b/.test(lower)) {
+      inferredFeatures.relaxation_wellness_affinity = 0.92;
+      tokens.push("quiet", "peaceful", "serene");
+    }
+    if (/\b(adventure|trek|trekking|hiking|safari|kayak|rafting|hill)\b/.test(lower)) {
+      inferredFeatures.adventure_index = 0.9;
+      inferredFeatures.nature_vs_urban_affinity = 0.08;
+    }
+    if (/\b(budget|cheap|sosta|kom|affordable|economical)\b/.test(lower)) {
+      inferredFeatures.budget_affinity = 0.28;
+    } else if (/\b(luxury|premium|5-star|5star|vip|resort)\b/.test(lower)) {
+      inferredFeatures.budget_affinity = 0.9;
+    }
+    if (/\b(family|kids|children|poribar)\b/.test(lower)) {
+      inferredFeatures.companion_type = 0.5;
+      inferredFeatures.has_children = 0.85;
+    }
+    if (/\b(heritage|history|cultural|unesco|temple)\b/.test(lower)) {
+      inferredFeatures.cultural_heritage_affinity = 0.95;
+    }
+    if (lower.includes("cox")) inferredRegions.push("coxs_bazar");
+    if (lower.includes("sylhet") || lower.includes("sreemangal")) inferredRegions.push("sylhet");
+    if (lower.includes("sajek")) inferredRegions.push("sajek");
+    if (lower.includes("sundarban")) inferredRegions.push("sundarbans");
+    if (lower.includes("bandarban")) inferredRegions.push("bandarban");
+    if (lower.includes("saint") || lower.includes("martin")) inferredRegions.push("saint_martins");
+    if (lower.includes("kuakata")) inferredRegions.push("kuakata");
+    if (lower.includes("paharpur") || lower.includes("rajshahi")) inferredRegions.push("rajshahi");
+
+    return { tokens, inferredFeatures, inferredRegions };
   }
 
   /**
@@ -952,11 +1172,19 @@ export class RecommendationEngine {
     req: RecommendationRequest
   ): RecommendationResponse {
     const startTime = Date.now();
+    const nlpIntent = this.parseNaturalQueryIntent(req.natural_query);
+    const mergedSessionFeatures = {
+      ...nlpIntent.inferredFeatures,
+      ...(req.session_features || {}),
+    };
+    const hasExplicitFeatures =
+      Boolean(req.session_features) || Object.keys(nlpIntent.inferredFeatures).length > 0;
+
     const isColdStart =
       Boolean(req.is_cold_start) ||
-      (!req.collaborative_history?.length && !req.session_features);
+      (!req.collaborative_history?.length && !hasExplicitFeatures);
 
-    const userRawVector = buildTaxonomyVector(req.session_features);
+    const userRawVector = buildTaxonomyVector(mergedSessionFeatures);
     const userUnitVector = toUnitVector(userRawVector);
     const banditSamples = this.localBandit.sampleArms();
 
@@ -975,11 +1203,23 @@ export class RecommendationEngine {
     if (req.item_type) {
       candidates = candidates.filter((item) => item.item_type === req.item_type);
     }
-    if (req.preferred_regions && req.preferred_regions.length > 0) {
-      const prefs = req.preferred_regions.map((r) => r.toLowerCase().replace(/['\s]/g, "_"));
+    const effectiveRegions =
+      req.preferred_regions && req.preferred_regions.length > 0
+        ? req.preferred_regions
+        : nlpIntent.inferredRegions;
+    if (effectiveRegions.length > 0) {
+      const prefs = effectiveRegions.map((r) => r.toLowerCase().replace(/['\s]/g, "_"));
       const filtered = candidates.filter((item) => prefs.includes(item.region));
       if (filtered.length > 0) {
         candidates = filtered;
+      }
+    }
+    if (req.max_price && req.max_price > 0) {
+      const priceFiltered = candidates.filter(
+        (item) => item.price === 0 || item.price <= req.max_price! * 1.15
+      );
+      if (priceFiltered.length > 0) {
+        candidates = priceFiltered;
       }
     }
 
@@ -995,6 +1235,7 @@ export class RecommendationEngine {
     }
 
     const candidateMap = new Map<string, LocalCatalogRecord>();
+    const queryTokenSet = new Set(nlpIntent.tokens);
 
     // Score candidates with zero memory allocations inside loop
     const scoredList: ScoredRecommendation[] = candidates.map((item) => {
@@ -1003,6 +1244,17 @@ export class RecommendationEngine {
       // Fast loop-unrolled dot product
       const contentSim = computeUnitDotProduct(userUnitVector, item.unitVector);
       const banditVal = banditSamples.get(item.region) || 0.5;
+
+      // Lexical BM25-like token match score
+      let bm25Score = 0.0;
+      if (queryTokenSet.size > 0) {
+        const haystack = `${item.name} ${item.city} ${item.description} ${item.tags.join(" ")}`.toLowerCase();
+        let hits = 0;
+        for (const tok of queryTokenSet) {
+          if (haystack.includes(tok)) hits++;
+        }
+        bm25Score = Math.min(1.0, hits / Math.max(1, Math.min(4, queryTokenSet.size)));
+      }
 
       // Collaborative filtering
       let cfScore = banditVal;
@@ -1017,14 +1269,15 @@ export class RecommendationEngine {
         cfScore = 0.6 * maxSim + 0.4 * (sumSim / histUnitVectors.length);
       }
 
-      // Dynamic hybrid balance
+      // Dynamic hybrid balance + lexical boost
       let hybrid = 0.0;
       if (isColdStart) {
         hybrid = 0.25 * contentSim + 0.75 * banditVal;
       } else {
         const histLen = histUnitVectors.length;
         const alpha = Math.max(0.4, Math.min(0.75, 0.75 - 0.05 * histLen));
-        hybrid = alpha * contentSim + (1.0 - alpha) * cfScore;
+        const base = alpha * contentSim + (1.0 - alpha) * cfScore;
+        hybrid = queryTokenSet.size > 0 ? 0.72 * base + 0.28 * bm25Score : base;
       }
 
       // Smooth Gaussian budget booster
@@ -1038,7 +1291,9 @@ export class RecommendationEngine {
       if (isColdStart && item.region === topArm) {
         matchReasons.push(`Trending choice in ${item.city} selected by Thompson Sampling bandit`);
       }
-      if (contentSim >= 0.65) {
+      if (bm25Score >= 0.5) {
+        matchReasons.push("Strong semantic & keyword match for your search intent");
+      } else if (contentSim >= 0.65) {
         matchReasons.push("High contextual alignment with your travel style");
       }
       if (item.rating >= 4.8) {
@@ -1058,6 +1313,8 @@ export class RecommendationEngine {
         content_similarity: Math.round(contentSim * 10000) / 10000,
         collaborative_score: Math.round(cfScore * 10000) / 10000,
         bandit_boost: Math.round(banditVal * 10000) / 10000,
+        bm25_score: Math.round(bm25Score * 10000) / 10000,
+        weather_score: 0.9,
         match_reasons: matchReasons.slice(0, 3),
         price: item.price,
         rating: item.rating,
@@ -1077,7 +1334,7 @@ export class RecommendationEngine {
     // Apply MMR diversity if limit > 1
     const enableDiversity = req.enable_diversity !== false;
     const finalRecommendations = enableDiversity
-      ? this.applyMMRDiversity(scoredList, candidateMap, limit)
+      ? this.applyMMRDiversity(scoredList, candidateMap, limit, req.diversity_lambda || 0.82)
       : scoredList.slice(0, limit);
 
     return {
@@ -1087,7 +1344,8 @@ export class RecommendationEngine {
       is_cold_start: isColdStart,
       top_bandit_arm: topArm,
       latency_ms: Math.max(0, Date.now() - startTime),
-      engine_version: "3.0.0-vectorized-gemm",
+      engine_version: "4.0.0-multi-stage-hybrid",
+      microservices_used: ["offline-simd-vector-fallback"],
       source: "offline_heuristics",
     };
   }
@@ -1182,6 +1440,69 @@ export class RecommendationEngine {
       ...request,
       item_type: "tour",
     });
+  }
+
+  /**
+   * Dedicated Smart Tour Recommendation endpoint (/ml/tours/recommend)
+   * with natural-language Banglish/English parsing, Open-Meteo weather safety, and LinUCB.
+   */
+  public async getSmartTourRecommendations(
+    request: Partial<RecommendationRequest> = {}
+  ): Promise<RecommendationResponse> {
+    const fullReq: RecommendationRequest = {
+      ...request,
+      item_type: "tour",
+    };
+    const cacheKey = `smart-tour:${this.generateCacheKey(fullReq)}`;
+    const cached = this.cache.get(cacheKey);
+    if (cached) {
+      return { ...cached, source: "cache" };
+    }
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.networkTimeoutMs);
+      const response = await apiRequest<{
+        success: boolean;
+        message: string;
+        data: RecommendationResponse;
+      }>("/ml/tours/recommend", {
+        method: "POST",
+        body: JSON.stringify(fullReq),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      if (response && response.success && response.data) {
+        const enriched: RecommendationResponse = {
+          ...response.data,
+          source: "network",
+        };
+        this.cache.set(cacheKey, enriched);
+        return enriched;
+      }
+    } catch (err) {
+      console.warn("Smart tour recommendation API unavailable, using offline v4 heuristics:", err);
+    }
+
+    const offlineResult = this.evaluateOfflineHeuristics(fullReq);
+    this.cache.set(cacheKey, offlineResult);
+    return offlineResult;
+  }
+
+  /**
+   * Queries live health of free open-source recommendation microservices.
+   */
+  public async getMicroservicesHealth(): Promise<MicroservicesHealthResponse | null> {
+    try {
+      const response = await apiRequest<{
+        success: boolean;
+        data: MicroservicesHealthResponse;
+      }>("/ml/microservices/health", { method: "GET" });
+      return response?.data || null;
+    } catch {
+      return null;
+    }
   }
 
   /**

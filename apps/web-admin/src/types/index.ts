@@ -192,6 +192,7 @@ export interface AuditLogEntry {
   details: Record<string, any>;
   ipAddress: string;
   userAgent: string;
+  integrityHash?: string;
   timestamp: string;
 }
 

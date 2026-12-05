@@ -50,7 +50,7 @@ import uuid
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Body, Depends, Query, Request, status
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, require_admin
@@ -63,6 +63,7 @@ from app.core.exceptions import (
     PermissionDeniedError,
 )
 from app.core.rate_limit import limiter
+from app.models.booking import Booking
 from app.models.notification import (
     Notification,
     NotificationAnalytics,
@@ -74,6 +75,7 @@ from app.models.notification import (
     NotificationRule,
     NotificationTemplate,
     NotificationUserPreference,
+    ScheduledNotification,
 )
 from app.models.personalization import (
     PersonalizationDecisionLog,
@@ -89,6 +91,11 @@ from app.notifications.delivery import build_default_adapters, render_safe_email
 from app.notifications.dlq.manager import DLQManager
 from app.notifications.events.base import DomainEvent
 from app.notifications.events.registry import EVENT_REGISTRY, get_event_class
+from app.notifications.events.user import (
+    UserNotificationSnoozedReminderEvent,
+    UserTestNotificationEvent,
+)
+from app.notifications.outbox.publisher import OutboxPublisher
 from app.notifications.personalization.decision_pipeline import (
     DecisionPipelineInput,
     NotificationDecisionPipeline,
@@ -102,8 +109,10 @@ from app.notifications.personalization.segments import SegmentBuilderService
 from app.notifications.rules.engine import (
     RulesEngine,
     is_critical_event,
+    is_within_quiet_hours,
     parse_hhmm,
     resolve_event_category,
+    resolve_timezone,
 )
 from app.notifications.worker.processor import OutboxWorkerProcessor
 from app.schemas.ai import AICompletionRequest
@@ -112,6 +121,8 @@ from app.schemas.personalization import (
     AIConfigUpdateRequest,
     AICopilotRequest,
     AICopilotResponse,
+    BookingReminderPresetRequest,
+    BookingReminderPresetResponse,
     BroadcastAudiencePreviewRequest,
     BroadcastAudiencePreviewResponse,
     BroadcastRecipientDecisionSummary,
@@ -135,6 +146,8 @@ from app.schemas.personalization import (
     EventCatalogListResponse,
     EventDryRunRequest,
     EventDryRunResponse,
+    InboxArchiveResponse,
+    InboxDeleteResponse,
     InboxInteractionRequest,
     InboxInteractionResponse,
     InboxListResponse,
@@ -149,6 +162,9 @@ from app.schemas.personalization import (
     NotificationRuleTestRequest,
     NotificationRuleTestResponse,
     NotificationRuleUpdateRequest,
+    NotificationSnoozeRequest,
+    NotificationSnoozeResponse,
+    NotificationSummaryResponse,
     NotificationTemplateCreateRequest,
     NotificationTemplateListResponse,
     NotificationTemplatePreviewRequest,
@@ -168,9 +184,22 @@ from app.schemas.personalization import (
     PreferenceUpdateRequest,
     ProviderHealthItem,
     ProviderHealthResponse,
+    ScheduledNotificationCreateRequest,
+    ScheduledNotificationListResponse,
+    ScheduledNotificationResponse,
+    ScheduledNotificationUpdateRequest,
+    SyncAutomaticRemindersResponse,
+    TestNotificationRequest,
+    TestNotificationResponse,
 )
 from app.schemas.user import CurrentUser
 from app.services.gemini_service import GeminiConciergeService
+from app.services.scheduled_notification_service import (
+    ScheduledNotificationService,
+    _ensure_utc,
+    compute_next_occurrence,
+    sanitize_deep_link,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -322,6 +351,11 @@ async def list_my_notifications(
     page_size: int = Query(20, ge=1, le=100),
     unread_only: bool = Query(False),
     category: Optional[str] = Query(None, max_length=60),
+    priority: Optional[str] = Query(None, max_length=20),
+    q: Optional[str] = Query(None, max_length=120),
+    include_archived: bool = Query(False),
+    archived_only: bool = Query(False),
+    include_snoozed: bool = Query(False),
     portal_type: Optional[str] = Query(None, max_length=30),
     tenant_id: Optional[uuid.UUID] = Query(None),
     current_user: CurrentUser = Depends(get_current_user),
@@ -334,6 +368,11 @@ async def list_my_notifications(
         page_size=page_size,
         unread_only=unread_only,
         category=category,
+        priority=priority,
+        q=q,
+        include_archived=include_archived,
+        archived_only=archived_only,
+        include_snoozed=include_snoozed,
         portal_type=portal_type,
         tenant_id=tenant_id,
     )
@@ -374,6 +413,11 @@ async def _query_inbox_notifications(
     page_size: int,
     unread_only: bool,
     category: Optional[str],
+    priority: Optional[str] = None,
+    q: Optional[str] = None,
+    include_archived: bool = False,
+    archived_only: bool = False,
+    include_snoozed: bool = False,
     portal_type: Optional[str],
     tenant_id: Optional[uuid.UUID],
 ) -> InboxListResponse:
@@ -423,11 +467,30 @@ async def _query_inbox_notifications(
         owner_clause,
         or_(Notification.expires_at.is_(None), Notification.expires_at > now),
     ]
+    if archived_only:
+        base_filters.append(Notification.archived_at.is_not(None))
+    elif not include_archived:
+        base_filters.append(Notification.archived_at.is_(None))
+    if not include_snoozed:
+        base_filters.append(
+            or_(Notification.snoozed_until.is_(None), Notification.snoozed_until <= now)
+        )
+
     filters = list(base_filters)
     if unread_only:
         filters.append(Notification.is_read.is_(False))
     if category and category.strip().lower() != "all":
         filters.append(func.lower(Notification.type) == category.strip().lower())
+    if priority and priority.strip().lower() != "all":
+        filters.append(func.lower(Notification.priority) == priority.strip().lower())
+    if q and q.strip():
+        needle = f"%{q.strip().lower()}%"
+        filters.append(
+            or_(
+                func.lower(Notification.title).like(needle),
+                func.lower(Notification.message).like(needle),
+            )
+        )
 
     if p_type in ("agency", "hotel", "admin") or scoped_tenant_id is not None:
         all_candidates = list(
@@ -587,6 +650,8 @@ async def _query_inbox_notifications(
                 has_explanation=has_expl,
                 data=data_dict,
                 expires_at=n.expires_at,
+                archived_at=n.archived_at,
+                snoozed_until=n.snoozed_until,
                 created_at=n.created_at,
             )
         )
@@ -619,11 +684,608 @@ async def mark_all_notifications_read(
         .where(
             Notification.user_id == current_user.id,
             Notification.is_read.is_(False),
+            Notification.archived_at.is_(None),
         )
         .values(is_read=True, read_at=now)
     )
     await db.commit()
     return InboxReadAllResponse(success=True, marked_count=int(res.rowcount or 0))
+
+
+@router.get(
+    "/summary",
+    response_model=NotificationSummaryResponse,
+    summary="Get unread counts by category, quiet-hours status, and scheduled reminder counts",
+)
+async def get_notification_summary(
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> NotificationSummaryResponse:
+    now = datetime.now(timezone.utc)
+    active_filter = and_(
+        Notification.user_id == current_user.id,
+        Notification.archived_at.is_(None),
+        or_(Notification.expires_at.is_(None), Notification.expires_at > now),
+        or_(Notification.snoozed_until.is_(None), Notification.snoozed_until <= now),
+    )
+
+    total_count = int(
+        (await db.scalar(select(func.count(Notification.id)).where(active_filter))) or 0
+    )
+    unread_rows = list(
+        (
+            await db.scalars(
+                select(Notification).where(active_filter, Notification.is_read.is_(False))
+            )
+        ).all()
+    )
+    unread_by_cat: Dict[str, int] = {}
+    for row in unread_rows:
+        cat = str((row.data or {}).get("category") or row.type or "system").lower()
+        unread_by_cat[cat] = unread_by_cat.get(cat, 0) + 1
+
+    archived_count = int(
+        (
+            await db.scalar(
+                select(func.count(Notification.id)).where(
+                    Notification.user_id == current_user.id,
+                    Notification.archived_at.is_not(None),
+                )
+            )
+        )
+        or 0
+    )
+    snoozed_count = int(
+        (
+            await db.scalar(
+                select(func.count(Notification.id)).where(
+                    Notification.user_id == current_user.id,
+                    Notification.archived_at.is_(None),
+                    Notification.snoozed_until.is_not(None),
+                    Notification.snoozed_until > now,
+                )
+            )
+        )
+        or 0
+    )
+
+    active_scheduled_count = int(
+        (
+            await db.scalar(
+                select(func.count(ScheduledNotification.id)).where(
+                    ScheduledNotification.user_id == current_user.id,
+                    ScheduledNotification.status == "active",
+                )
+            )
+        )
+        or 0
+    )
+    soon_cutoff = now + timedelta(hours=24)
+    due_soon_scheduled_count = int(
+        (
+            await db.scalar(
+                select(func.count(ScheduledNotification.id)).where(
+                    ScheduledNotification.user_id == current_user.id,
+                    ScheduledNotification.status == "active",
+                    ScheduledNotification.next_run_at.is_not(None),
+                    ScheduledNotification.next_run_at <= soon_cutoff,
+                )
+            )
+        )
+        or 0
+    )
+
+    pref = await db.scalar(
+        select(NotificationUserPreference).where(
+            NotificationUserPreference.user_id == current_user.id
+        )
+    )
+    tz_name = str(getattr(pref, "timezone", None) or "Asia/Dhaka")
+    q_enabled = bool(getattr(pref, "quiet_hours_enabled", False)) if pref else False
+    q_start = str(getattr(pref, "quiet_hours_start", None) or "22:00")
+    q_end = str(getattr(pref, "quiet_hours_end", None) or "07:00")
+    local_time = now.astimezone(resolve_timezone(tz_name)).time()
+    q_active = q_enabled and is_within_quiet_hours(local_time, q_start, q_end)
+
+    auto_flags = [
+        bool(getattr(pref, fld, True)) if pref else True
+        for fld in (
+            "auto_trip_reminders",
+            "auto_checkin_reminders",
+            "auto_price_drop_alerts",
+            "auto_abandoned_search",
+            "auto_weather_alerts",
+            "auto_digest_enabled",
+        )
+    ]
+
+    return NotificationSummaryResponse(
+        unread_count=len(unread_rows),
+        total_count=total_count,
+        archived_count=archived_count,
+        snoozed_count=snoozed_count,
+        unread_by_category=unread_by_cat,
+        active_scheduled_count=active_scheduled_count,
+        due_soon_scheduled_count=due_soon_scheduled_count,
+        quiet_hours_enabled=q_enabled,
+        quiet_hours_active=q_active,
+        timezone=tz_name,
+        auto_notifications_enabled_count=sum(1 for flag in auto_flags if flag),
+    )
+
+
+@router.post(
+    "/test",
+    response_model=TestNotificationResponse,
+    summary="Send a self-test notification across requested channels to verify setup",
+)
+@limiter.limit("10/minute")
+async def send_test_notification(
+    request: Request,
+    payload: TestNotificationRequest = Body(default_factory=TestNotificationRequest),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> TestNotificationResponse:
+    now = datetime.now(timezone.utc)
+    title = (payload.title or "ShopnoJatra Notification Test").strip()
+    body = (
+        payload.message
+        or "Your notification channels are active and delivering alerts reliably."
+    ).strip()
+
+    evt = UserTestNotificationEvent(
+        aggregate_id=str(current_user.id),
+        actor_id=current_user.id,
+        priority=9 if payload.bypass_quiet_hours else 8,
+        payload={
+            "user_id": str(current_user.id),
+            "recipient_id": str(current_user.id),
+            "category": "system",
+            "title": title,
+            "body": body,
+            "message": body,
+            "channels": list(dict.fromkeys(payload.channels or ["in_app"])),
+            "deep_link": "/(tabs)",
+            "bypass_quiet_hours": bool(payload.bypass_quiet_hours),
+            "is_test": True,
+            "is_user_authored_reminder": True,
+        },
+        headers={"source_service": "notifications_test_api"},
+    )
+    outbox_entry = await OutboxPublisher.publish(db, evt, scheduled_at=now)
+    await db.flush()
+
+    processor = OutboxWorkerProcessor()
+    summary = await processor.process_batch(db, limit=10, now_utc=now, commit=False)
+
+    latest_notif = await db.scalar(
+        select(Notification)
+        .where(Notification.user_id == current_user.id)
+        .order_by(Notification.created_at.desc())
+        .limit(1)
+    )
+    await db.commit()
+
+    dispatched_channels: List[str] = []
+    for res in summary.results:
+        if res.get("outbox_id") == str(outbox_entry.id):
+            dispatched_channels = list(res.get("channels") or [])
+            break
+
+    return TestNotificationResponse(
+        success=True,
+        outbox_id=outbox_entry.id,
+        event_id=outbox_entry.event_id,
+        dispatched_channels=dispatched_channels,
+        notification_id=latest_notif.id if latest_notif else None,
+        message="Test notification processed.",
+    )
+
+
+@router.post(
+    "/automations/sync-my-reminders",
+    response_model=SyncAutomaticRemindersResponse,
+    summary="Sync automatic timed reminders for the authenticated user's upcoming bookings",
+)
+@limiter.limit("20/minute")
+async def sync_my_automatic_reminders(
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> SyncAutomaticRemindersResponse:
+    res = await ScheduledNotificationService.sync_user_automatic_reminders(
+        db,
+        user_id=current_user.id,
+    )
+    await db.commit()
+    return SyncAutomaticRemindersResponse(
+        success=True,
+        bookings_scanned=res["bookings_scanned"],
+        created_count=res["created_count"],
+        outbox_staged_count=res["outbox_staged_count"],
+        message=(
+            f"Synced {res['created_count']} automatic reminder(s) across "
+            f"{res['bookings_scanned']} upcoming booking(s)."
+        ),
+    )
+
+
+@router.get(
+    "/scheduled",
+    response_model=ScheduledNotificationListResponse,
+    summary="List user-configured timed and recurring notifications",
+)
+async def list_scheduled_notifications(
+    status_filter: Optional[str] = Query(None, alias="status"),
+    reminder_type: Optional[str] = Query(None, max_length=50),
+    booking_id: Optional[uuid.UUID] = Query(None),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ScheduledNotificationListResponse:
+    stmt = select(ScheduledNotification).where(
+        ScheduledNotification.user_id == current_user.id
+    )
+    if status_filter and status_filter.strip().lower() != "all":
+        stmt = stmt.where(ScheduledNotification.status == status_filter.strip().lower())
+    if reminder_type and reminder_type.strip().lower() != "all":
+        stmt = stmt.where(ScheduledNotification.reminder_type == reminder_type.strip().lower())
+    if booking_id is not None:
+        stmt = stmt.where(ScheduledNotification.booking_id == booking_id)
+
+    rows = list(
+        (
+            await db.scalars(
+                stmt.order_by(
+                    ScheduledNotification.next_run_at.asc().nullslast(),
+                    ScheduledNotification.created_at.desc(),
+                )
+            )
+        ).all()
+    )
+    all_user_rows = list(
+        (
+            await db.scalars(
+                select(ScheduledNotification).where(
+                    ScheduledNotification.user_id == current_user.id
+                )
+            )
+        ).all()
+    )
+    return ScheduledNotificationListResponse(
+        items=[ScheduledNotificationResponse.model_validate(r) for r in rows],
+        total=len(rows),
+        active_count=sum(1 for r in all_user_rows if r.status == "active"),
+        paused_count=sum(1 for r in all_user_rows if r.status == "paused"),
+        completed_count=sum(1 for r in all_user_rows if r.status == "completed"),
+    )
+
+
+@router.post(
+    "/scheduled",
+    response_model=ScheduledNotificationResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a new user-configured timed or recurring notification",
+)
+@limiter.limit("60/minute")
+async def create_scheduled_notification(
+    request: Request,
+    payload: ScheduledNotificationCreateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ScheduledNotificationResponse:
+    now = datetime.now(timezone.utc)
+    scheduled_utc = _ensure_utc(payload.scheduled_for) or now
+    if payload.schedule_type == "once" and scheduled_utc <= now - timedelta(minutes=1):
+        raise BadRequestError(
+            "scheduled_for must be in the future for one-time timed notifications.",
+            code="INVALID_SCHEDULE_TIME",
+        )
+
+    if payload.booking_id is not None:
+        owned_booking = await db.scalar(
+            select(Booking).where(
+                Booking.id == payload.booking_id,
+                Booking.user_id == current_user.id,
+            )
+        )
+        if owned_booking is None:
+            raise NotFoundError("Booking", payload.booking_id)
+
+    record = await ScheduledNotificationService.create_scheduled_notification(
+        db,
+        user_id=current_user.id,
+        title=payload.title,
+        message=payload.message,
+        scheduled_for=scheduled_utc,
+        reminder_type=payload.reminder_type,
+        category=payload.category,
+        schedule_type=payload.schedule_type,
+        timezone_name=payload.timezone,
+        interval_minutes=payload.interval_minutes,
+        days_of_week=payload.days_of_week,
+        channels=list(payload.channels),
+        priority=payload.priority,
+        bypass_quiet_hours=payload.bypass_quiet_hours,
+        booking_id=payload.booking_id,
+        offset_minutes=payload.offset_minutes,
+        deep_link=payload.deep_link,
+        max_occurrences=payload.max_occurrences,
+        expires_at=payload.expires_at,
+        metadata=payload.metadata,
+    )
+    await db.commit()
+    await db.refresh(record)
+    return ScheduledNotificationResponse.model_validate(record)
+
+
+@router.post(
+    "/scheduled/from-booking/{booking_id}",
+    response_model=BookingReminderPresetResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Automatically schedule countdown timed reminders for a user's booking",
+)
+@limiter.limit("30/minute")
+async def create_scheduled_reminders_from_booking(
+    request: Request,
+    booking_id: uuid.UUID,
+    payload: BookingReminderPresetRequest = Body(default_factory=BookingReminderPresetRequest),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> BookingReminderPresetResponse:
+    booking = await db.scalar(
+        select(Booking).where(
+            Booking.id == booking_id,
+            Booking.user_id == current_user.id,
+        )
+    )
+    if booking is None:
+        raise NotFoundError("Booking", booking_id)
+
+    pref = await db.scalar(
+        select(NotificationUserPreference).where(
+            NotificationUserPreference.user_id == current_user.id
+        )
+    )
+    tz_name = str(getattr(pref, "timezone", None) or "Asia/Dhaka")
+
+    created, skipped_past = await ScheduledNotificationService.create_booking_preset_reminders(
+        db,
+        booking=booking,
+        offsets_minutes=payload.offsets_minutes,
+        channels=payload.channels,
+        bypass_quiet_hours=payload.bypass_quiet_hours,
+        timezone_name=tz_name,
+    )
+    await db.commit()
+    for item in created:
+        await db.refresh(item)
+
+    return BookingReminderPresetResponse(
+        success=True,
+        booking_id=booking.id,
+        created_count=len(created),
+        skipped_past_count=skipped_past,
+        items=[ScheduledNotificationResponse.model_validate(i) for i in created],
+        message=f"Created {len(created)} booking reminder(s).",
+    )
+
+
+@router.get(
+    "/scheduled/{reminder_id}",
+    response_model=ScheduledNotificationResponse,
+    summary="Get a single timed notification owned by the user",
+)
+async def get_scheduled_notification(
+    reminder_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ScheduledNotificationResponse:
+    rem = await db.scalar(
+        select(ScheduledNotification).where(
+            ScheduledNotification.id == reminder_id,
+            ScheduledNotification.user_id == current_user.id,
+        )
+    )
+    if rem is None:
+        raise NotFoundError("ScheduledNotification", reminder_id)
+    return ScheduledNotificationResponse.model_validate(rem)
+
+
+@router.patch(
+    "/scheduled/{reminder_id}",
+    response_model=ScheduledNotificationResponse,
+    summary="Update a timed or recurring notification",
+)
+async def update_scheduled_notification(
+    reminder_id: uuid.UUID,
+    payload: ScheduledNotificationUpdateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ScheduledNotificationResponse:
+    rem = await db.scalar(
+        select(ScheduledNotification).where(
+            ScheduledNotification.id == reminder_id,
+            ScheduledNotification.user_id == current_user.id,
+        )
+    )
+    if rem is None:
+        raise NotFoundError("ScheduledNotification", reminder_id)
+
+    updates = payload.model_dump(exclude_unset=True)
+    if "timezone" in updates and updates["timezone"]:
+        resolve_timezone(updates["timezone"])
+    if "deep_link" in updates:
+        updates["deep_link"] = sanitize_deep_link(updates["deep_link"], "/(tabs)/trips")
+    if "channels" in updates and updates["channels"]:
+        updates["channels"] = list(dict.fromkeys(updates["channels"]))
+    if "scheduled_for" in updates and updates["scheduled_for"] is not None:
+        sched_utc = _ensure_utc(updates["scheduled_for"])
+        updates["scheduled_for"] = sched_utc
+        if rem.status in ("active", "paused"):
+            rem.next_run_at = sched_utc
+
+    for fld, val in updates.items():
+        setattr(rem, fld, val)
+
+    if rem.schedule_type == "custom_interval" and not rem.interval_minutes:
+        raise BadRequestError(
+            "interval_minutes is required when schedule_type is 'custom_interval'.",
+            code="INVALID_SCHEDULE_INTERVAL",
+        )
+
+    await db.commit()
+    await db.refresh(rem)
+    return ScheduledNotificationResponse.model_validate(rem)
+
+
+@router.post(
+    "/scheduled/{reminder_id}/pause",
+    response_model=ScheduledNotificationResponse,
+    summary="Pause an active timed notification",
+)
+async def pause_scheduled_notification(
+    reminder_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ScheduledNotificationResponse:
+    rem = await db.scalar(
+        select(ScheduledNotification).where(
+            ScheduledNotification.id == reminder_id,
+            ScheduledNotification.user_id == current_user.id,
+        )
+    )
+    if rem is None:
+        raise NotFoundError("ScheduledNotification", reminder_id)
+    if rem.status in ("completed", "cancelled"):
+        raise BadRequestError("Cannot pause a completed or cancelled reminder.", code="INVALID_STATE")
+    rem.status = "paused"
+    await db.commit()
+    await db.refresh(rem)
+    return ScheduledNotificationResponse.model_validate(rem)
+
+
+@router.post(
+    "/scheduled/{reminder_id}/resume",
+    response_model=ScheduledNotificationResponse,
+    summary="Resume a paused timed notification",
+)
+async def resume_scheduled_notification(
+    reminder_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ScheduledNotificationResponse:
+    rem = await db.scalar(
+        select(ScheduledNotification).where(
+            ScheduledNotification.id == reminder_id,
+            ScheduledNotification.user_id == current_user.id,
+        )
+    )
+    if rem is None:
+        raise NotFoundError("ScheduledNotification", reminder_id)
+    if rem.status in ("completed", "cancelled"):
+        raise BadRequestError("Cannot resume a completed or cancelled reminder.", code="INVALID_STATE")
+
+    now = datetime.now(timezone.utc)
+    rem.status = "active"
+    next_at = _ensure_utc(rem.next_run_at)
+    if next_at is None or next_at <= now:
+        if rem.schedule_type == "once":
+            rem.next_run_at = now + timedelta(minutes=1)
+        else:
+            rem.next_run_at = compute_next_occurrence(
+                schedule_type=rem.schedule_type,
+                anchor_utc=rem.scheduled_for,
+                after_utc=now,
+                tz_name=rem.timezone,
+                interval_minutes=rem.interval_minutes,
+                days_of_week=rem.days_of_week,
+            )
+    await db.commit()
+    await db.refresh(rem)
+    return ScheduledNotificationResponse.model_validate(rem)
+
+
+@router.post(
+    "/scheduled/{reminder_id}/trigger-now",
+    response_model=TestNotificationResponse,
+    summary="Trigger a scheduled notification immediately (useful for testing or early execution)",
+)
+@limiter.limit("20/minute")
+async def trigger_scheduled_notification_now(
+    request: Request,
+    reminder_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> TestNotificationResponse:
+    rem = await db.scalar(
+        select(ScheduledNotification).where(
+            ScheduledNotification.id == reminder_id,
+            ScheduledNotification.user_id == current_user.id,
+        )
+    )
+    if rem is None:
+        raise NotFoundError("ScheduledNotification", reminder_id)
+
+    now = datetime.now(timezone.utc)
+    outbox_entry, _ = await ScheduledNotificationService.trigger_scheduled_notification_now(
+        db,
+        rem,
+        now_utc=now,
+        advance_schedule=False,
+    )
+    processor = OutboxWorkerProcessor()
+    summary = await processor.process_batch(db, limit=10, now_utc=now, commit=False)
+    latest_notif = await db.scalar(
+        select(Notification)
+        .where(Notification.user_id == current_user.id)
+        .order_by(Notification.created_at.desc())
+        .limit(1)
+    )
+    await db.commit()
+
+    dispatched_channels: List[str] = []
+    for res in summary.results:
+        if res.get("outbox_id") == str(outbox_entry.id):
+            dispatched_channels = list(res.get("channels") or [])
+            break
+
+    return TestNotificationResponse(
+        success=True,
+        outbox_id=outbox_entry.id,
+        event_id=outbox_entry.event_id,
+        dispatched_channels=dispatched_channels,
+        notification_id=latest_notif.id if latest_notif else None,
+        message="Scheduled notification dispatched immediately.",
+    )
+
+
+@router.delete(
+    "/scheduled/{reminder_id}",
+    response_model=InboxDeleteResponse,
+    summary="Cancel and delete a user-configured timed notification",
+)
+async def delete_scheduled_notification(
+    reminder_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> InboxDeleteResponse:
+    rem = await db.scalar(
+        select(ScheduledNotification).where(
+            ScheduledNotification.id == reminder_id,
+            ScheduledNotification.user_id == current_user.id,
+        )
+    )
+    if rem is None:
+        raise NotFoundError("ScheduledNotification", reminder_id)
+
+    await db.execute(
+        delete(ScheduledNotification).where(
+            ScheduledNotification.id == reminder_id,
+            ScheduledNotification.user_id == current_user.id,
+        )
+    )
+    await db.commit()
+    return InboxDeleteResponse(success=True, notification_id=reminder_id, deleted=True)
 
 
 @router.post(
@@ -665,6 +1327,176 @@ async def mark_notification_read(
         notification_id=notif.id,
         is_read=True,
         read_at=notif.read_at,
+    )
+
+
+@router.post(
+    "/{notification_id}/snooze",
+    response_model=NotificationSnoozeResponse,
+    summary="Snooze a notification and schedule an outbox wake-up reminder",
+)
+@limiter.limit("60/minute")
+async def snooze_notification(
+    request: Request,
+    notification_id: uuid.UUID,
+    payload: NotificationSnoozeRequest = Body(default_factory=NotificationSnoozeRequest),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> NotificationSnoozeResponse:
+    notif = await db.scalar(
+        select(Notification).where(
+            Notification.id == notification_id,
+            Notification.user_id == current_user.id,
+        )
+    )
+    if notif is None:
+        raise NotFoundError("Notification", notification_id)
+
+    now = datetime.now(timezone.utc)
+    if payload.snooze_until is not None:
+        wake_at = _ensure_utc(payload.snooze_until) or (now + timedelta(hours=1))
+        if wake_at <= now:
+            raise BadRequestError(
+                "snooze_until must be in the future.",
+                code="INVALID_SNOOZE_TIME",
+            )
+    else:
+        wake_at = now + timedelta(minutes=int(payload.snooze_minutes or 60))
+
+    notif.snoozed_until = wake_at
+    notif_data = dict(notif.data or {})
+    deep_link = sanitize_deep_link(notif_data.get("deep_link"), "/(tabs)/trips")
+    snooze_event = UserNotificationSnoozedReminderEvent(
+        aggregate_id=str(notif.id),
+        actor_id=current_user.id,
+        priority=7,
+        payload={
+            "user_id": str(current_user.id),
+            "recipient_id": str(current_user.id),
+            "snoozed_from_id": str(notif.id),
+            "category": str(notif_data.get("category") or notif.type or "booking"),
+            "title": f"Reminder: {notif.title}" if not notif.title.startswith("Reminder:") else notif.title,
+            "body": notif.message,
+            "message": notif.message,
+            "channels": list(notif.channels or ["in_app", "push"]),
+            "deep_link": deep_link,
+            "bypass_quiet_hours": False,
+            "is_user_authored_reminder": True,
+        },
+        headers={
+            "source_service": "notifications_snooze_api",
+            "causation_id": str(notif.id),
+        },
+    )
+    outbox_entry, _ = await OutboxPublisher.publish_idempotent(
+        db,
+        snooze_event,
+        idempotency_key=f"snooze:{notif.id}:{int(wake_at.timestamp())}",
+        scheduled_at=wake_at,
+    )
+    await db.commit()
+    return NotificationSnoozeResponse(
+        success=True,
+        notification_id=notif.id,
+        snoozed_until=wake_at,
+        outbox_id=outbox_entry.id,
+        message=f"Notification snoozed until {wake_at.isoformat()}.",
+    )
+
+
+@router.post(
+    "/{notification_id}/archive",
+    response_model=InboxArchiveResponse,
+    summary="Archive a notification from the active inbox",
+)
+async def archive_notification(
+    notification_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> InboxArchiveResponse:
+    notif = await db.scalar(
+        select(Notification).where(
+            Notification.id == notification_id,
+            Notification.user_id == current_user.id,
+        )
+    )
+    if notif is None:
+        raise NotFoundError("Notification", notification_id)
+
+    now = datetime.now(timezone.utc)
+    if notif.archived_at is None:
+        notif.archived_at = now
+    if not notif.is_read:
+        notif.is_read = True
+        notif.read_at = notif.read_at or now
+    await db.commit()
+    return InboxArchiveResponse(
+        success=True,
+        notification_id=notif.id,
+        archived=True,
+        archived_at=notif.archived_at,
+    )
+
+
+@router.post(
+    "/{notification_id}/unarchive",
+    response_model=InboxArchiveResponse,
+    summary="Restore an archived notification back to the active inbox",
+)
+async def unarchive_notification(
+    notification_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> InboxArchiveResponse:
+    notif = await db.scalar(
+        select(Notification).where(
+            Notification.id == notification_id,
+            Notification.user_id == current_user.id,
+        )
+    )
+    if notif is None:
+        raise NotFoundError("Notification", notification_id)
+
+    notif.archived_at = None
+    await db.commit()
+    return InboxArchiveResponse(
+        success=True,
+        notification_id=notif.id,
+        archived=False,
+        archived_at=None,
+    )
+
+
+@router.delete(
+    "/{notification_id}",
+    response_model=InboxDeleteResponse,
+    summary="Delete a notification owned by the authenticated user",
+)
+async def delete_notification(
+    notification_id: uuid.UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> InboxDeleteResponse:
+    notif = await db.scalar(
+        select(Notification).where(
+            Notification.id == notification_id,
+            Notification.user_id == current_user.id,
+        )
+    )
+    if notif is None:
+        raise NotFoundError("Notification", notification_id)
+
+    await db.execute(
+        delete(Notification).where(
+            Notification.id == notification_id,
+            Notification.user_id == current_user.id,
+        )
+    )
+    await db.commit()
+    return InboxDeleteResponse(
+        success=True,
+        notification_id=notification_id,
+        deleted=True,
     )
 
 

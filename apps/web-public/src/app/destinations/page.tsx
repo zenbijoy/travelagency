@@ -1,7 +1,6 @@
-import React from 'react';
 import type { Metadata } from 'next';
 import { getDestinations } from '../../lib/api';
-import { DestinationCard } from '../../components/DestinationCard';
+import { DestinationDiscovery } from '../../components/DestinationDiscovery';
 import { SparklesIcon } from '../../components/icons';
 
 export const metadata: Metadata = {
@@ -12,22 +11,10 @@ export const metadata: Metadata = {
 };
 
 export default async function DestinationsPage({
-  searchParams,
 }: {
   searchParams?: Promise<{ category?: string; division?: string }>;
 }) {
-  const resolvedParams = searchParams ? await searchParams : {};
   const allDestinations = await getDestinations();
-
-  const activeCategory = resolvedParams.category || 'All';
-  const filtered =
-    activeCategory === 'All'
-      ? allDestinations
-      : allDestinations.filter(
-          (d) => d.category.toLowerCase() === activeCategory.toLowerCase()
-        );
-
-  const categories = ['All', 'Beach', 'Hill', 'Heritage', 'Wildlife', 'Adventure'];
 
   return (
     <div className="min-h-screen bg-slate-50 py-12 dark:bg-slate-950 sm:py-16">
@@ -46,32 +33,7 @@ export default async function DestinationsPage({
           </p>
         </div>
 
-        {/* Category Filters */}
-        <div className="mt-10 flex flex-wrap justify-center gap-2">
-          {categories.map((cat) => {
-            const isActive = activeCategory.toLowerCase() === cat.toLowerCase();
-            return (
-              <a
-                key={cat}
-                href={cat === 'All' ? '/destinations' : `/destinations?category=${cat.toLowerCase()}`}
-                className={`rounded-xl px-5 py-2.5 text-xs font-bold transition-all ${
-                  isActive
-                    ? 'bg-navy-900 text-white shadow-md dark:bg-gold-500 dark:text-navy-950'
-                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
-                }`}
-              >
-                {cat}
-              </a>
-            );
-          })}
-        </div>
-
-        {/* Destination Grid */}
-        <div className="mt-12 grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-3">
-          {filtered.map((dest) => (
-            <DestinationCard key={dest.id} destination={dest} />
-          ))}
-        </div>
+        <DestinationDiscovery destinations={allDestinations} />
       </div>
     </div>
   );

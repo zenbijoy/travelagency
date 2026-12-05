@@ -34,7 +34,11 @@ class BookingItemCreate(BaseModel):
     product_name: str
     description: Optional[str] = None
     quantity: int = Field(1, ge=1)
-    unit_price: float = Field(..., ge=0)
+    unit_price: Optional[float] = Field(
+        default=None,
+        ge=0,
+        description="Deprecated: client-supplied unit_price is ignored; server uses persisted quote pricing.",
+    )
     item_metadata: Dict[str, Any] = Field(default_factory=dict)
 
 
@@ -50,6 +54,10 @@ class BookingPassengerCreate(BaseModel):
 
 
 class BookingCreateRequest(BaseModel):
+    quote_id: Optional[uuid.UUID] = Field(
+        default=None,
+        description="Server-issued BookingQuote ID required for secure checkout.",
+    )
     product_type: ProductType
     destination_city: str
     origin_city: Optional[str] = None
@@ -58,7 +66,7 @@ class BookingCreateRequest(BaseModel):
     end_date: Optional[date] = None
     number_of_guests: int = Field(1, ge=1)
     agency_id: Optional[uuid.UUID] = None
-    items: List[BookingItemCreate] = Field(..., min_length=1)
+    items: List[BookingItemCreate] = Field(default_factory=list)
     passengers: List[BookingPassengerCreate] = Field(default_factory=list)
     special_requests: Optional[str] = None
     notes: Optional[str] = None
@@ -118,3 +126,41 @@ class BookingResponse(BaseModel):
     confirmed_at: Optional[datetime] = None
     items: List[BookingItemResponse] = Field(default_factory=list)
     passengers: List[BookingPassengerResponse] = Field(default_factory=list)
+
+
+class PublicBookingQuoteRequest(BaseModel):
+    product_type: ProductType
+    product_id: uuid.UUID
+    room_id: Optional[uuid.UUID] = None
+    quantity: int = Field(default=1, ge=1, le=30)
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+
+
+class PublicBookingQuoteResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    quote_id: uuid.UUID
+    product_type: str
+    product_id: uuid.UUID
+    hotel_id: Optional[uuid.UUID] = None
+    product_name: str
+    destination_city: str
+    origin_city: Optional[str] = None
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+    quantity: int
+    nights: int = 1
+    unit_price_paisa: int
+    subtotal_paisa: int
+    tax_paisa: int
+    service_fee_paisa: int
+    total_paisa: int
+    unit_price: float
+    subtotal: float
+    taxes: float
+    service_fee: float
+    total_price: float
+    currency: str = "BDT"
+    status: str = "active"
+    expires_at: datetime
