@@ -2160,5 +2160,240 @@ export interface AdminVehicleMaintenanceLog {
   status: 'scheduled' | 'in_progress' | 'completed';
 }
 
+// ---------------- CORPORATE & GROUP TRAVEL ----------------
+export type CorporateGroupType = 'office' | 'school' | 'family' | 'other';
+export type CorporateGroupStatus =
+  | 'requested'
+  | 'manager_approved'
+  | 'agency_approved'
+  | 'confirmed'
+  | 'rejected'
+  | 'cancelled';
+export type CorporateGroupApprovalDecision =
+  | 'approve_manager'
+  | 'approve_agency'
+  | 'confirm'
+  | 'reject'
+  | 'cancel';
 
+export interface CorporateGroupCreatePayload {
+  name: string;
+  group_type: CorporateGroupType;
+  organisation_name?: string | null;
+  contact_name?: string | null;
+  contact_email?: string | null;
+  contact_phone?: string | null;
+  agency_id?: string | null;
+  destination: string;
+  start_date: string;
+  end_date: string;
+  expected_members?: number;
+  currency?: string;
+  notes?: string | null;
+}
 
+export interface CorporateGroupMember {
+  id: string;
+  group_id: string;
+  user_id?: string | null;
+  full_name: string;
+  age?: number | null;
+  role: string;
+  passport_number?: string | null;
+  nid_number?: string | null;
+  meal_preference?: string | null;
+  special_needs?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface CorporateGroupMemberCreatePayload {
+  user_id?: string | null;
+  full_name: string;
+  age?: number | null;
+  role?: 'member' | 'lead';
+  passport_number?: string | null;
+  nid_number?: string | null;
+  meal_preference?: string | null;
+  special_needs?: string | null;
+  phone?: string | null;
+  email?: string | null;
+}
+
+export interface CorporateGroupBooking {
+  id: string;
+  group_id: string;
+  product_type: string;
+  product_name: string;
+  provider_name?: string | null;
+  per_member_price_paisa: number;
+  per_member_price_bdt: string;
+  member_count: number;
+  total_price_paisa: number;
+  total_price_bdt: string;
+  currency: string;
+  booking_reference: string;
+  status: string;
+  created_at: string;
+}
+
+export interface CorporateGroupBookingCreatePayload {
+  product_type: 'flight' | 'hotel' | 'package' | 'tour' | 'train';
+  product_name: string;
+  provider_name?: string | null;
+  per_member_price_bdt: number;
+  currency?: string;
+  details?: Record<string, unknown>;
+}
+
+export interface CorporateGroupApproval {
+  id: string;
+  group_id: string;
+  decided_by: string;
+  decided_by_name?: string | null;
+  decision: CorporateGroupApprovalDecision;
+  from_status: CorporateGroupStatus;
+  to_status: CorporateGroupStatus;
+  note?: string | null;
+  created_at: string;
+}
+
+export interface CorporateGroupInvoice {
+  id: string;
+  group_id: string;
+  invoice_number: string;
+  total_paisa: number;
+  total_bdt: string;
+  advance_paisa: number;
+  advance_bdt: string;
+  paid_paisa: number;
+  paid_bdt: string;
+  balance_paisa: number;
+  balance_bdt: string;
+  currency: string;
+  due_date?: string | null;
+  status: string;
+  created_at: string;
+}
+
+export interface CorporateGroupPayment {
+  id: string;
+  group_id: string;
+  invoice_id: string;
+  paid_by_member_id?: string | null;
+  payment_method: string;
+  amount_paisa: number;
+  amount_bdt: string;
+  currency: string;
+  transaction_reference?: string | null;
+  status: string;
+  split_shares_bdt: Record<string, string>;
+  created_at: string;
+}
+
+export interface CorporateGroup {
+  id: string;
+  agency_id?: string | null;
+  tenant_id?: string | null;
+  created_by: string;
+  name: string;
+  group_type: CorporateGroupType;
+  organisation_name?: string | null;
+  contact_name?: string | null;
+  contact_email?: string | null;
+  contact_phone?: string | null;
+  destination: string;
+  start_date: string;
+  end_date: string;
+  expected_members: number;
+  currency: string;
+  notes?: string | null;
+  status: CorporateGroupStatus;
+  members_count: number;
+  total_booked_paisa: number;
+  total_booked_bdt: string;
+  paid_paisa: number;
+  paid_bdt: string;
+  balance_paisa: number;
+  balance_bdt: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CorporateGroupDetail extends CorporateGroup {
+  members: CorporateGroupMember[];
+  bookings: CorporateGroupBooking[];
+  approvals: CorporateGroupApproval[];
+  invoices: CorporateGroupInvoice[];
+  payments: CorporateGroupPayment[];
+}
+
+// ---------------- AGENCY ANALYTICS ----------------
+export type AgencyAnalyticsGranularity = 'daily' | 'weekly' | 'monthly';
+
+export interface AgencyAnalyticsSeriesPoint {
+  period: string;
+  bookings: number;
+  revenue_bdt: number;
+  commission_bdt: number;
+}
+
+export interface AgencyAnalyticsSummary {
+  granularity: AgencyAnalyticsGranularity;
+  date_from?: string | null;
+  date_to?: string | null;
+  agency_id?: string | null;
+  total_bookings: number;
+  cancelled_bookings: number;
+  gross_revenue_bdt: number;
+  total_commission_bdt: number;
+  net_revenue_bdt: number;
+  average_booking_value_bdt: number;
+  unique_customers: number;
+  series: AgencyAnalyticsSeriesPoint[];
+}
+
+export interface AgencyAnalyticsTopItem {
+  name: string;
+  bookings: number;
+  revenue_bdt: number;
+}
+
+export interface AgencyAnalyticsTop {
+  top_destinations: AgencyAnalyticsTopItem[];
+  top_product_types: AgencyAnalyticsTopItem[];
+  top_items: AgencyAnalyticsTopItem[];
+  top_flights: AgencyAnalyticsTopItem[];
+  top_hotels: AgencyAnalyticsTopItem[];
+}
+
+export interface AgencyAnalyticsRetention {
+  total_customers: number;
+  new_customers: number;
+  returning_customers: number;
+  repeat_customers_in_range: number;
+  new_customer_share_pct: number;
+  returning_customer_share_pct: number;
+  repeat_booking_rate_pct: number;
+  bookings_in_range: number;
+}
+
+export interface AgencyAnalyticsAgencyRow {
+  rank: number;
+  agency_id?: string | null;
+  agency_name: string;
+  bookings: number;
+  revenue_bdt: number;
+  commission_bdt: number;
+  unique_customers: number;
+  repeat_customers: number;
+  average_booking_value_bdt: number;
+}
+
+export interface AgencyAnalyticsComparison {
+  agencies: AgencyAnalyticsAgencyRow[];
+  best_performer?: AgencyAnalyticsAgencyRow | null;
+  total_agencies: number;
+}

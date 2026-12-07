@@ -108,6 +108,17 @@ import {
   AdminVehicleBooking,
   AdminVehiclePricingRule,
   AdminVehicleMaintenanceLog,
+  CorporateGroup,
+  CorporateGroupDetail,
+  CorporateGroupCreatePayload,
+  CorporateGroupMemberCreatePayload,
+  CorporateGroupBookingCreatePayload,
+  CorporateGroupApprovalDecision,
+  AgencyAnalyticsSummary,
+  AgencyAnalyticsTop,
+  AgencyAnalyticsRetention,
+  AgencyAnalyticsComparison,
+  AgencyAnalyticsGranularity,
 } from './types';
 
 export interface ApiClientConfig {
@@ -1737,6 +1748,139 @@ export class ShopnoJatraClient {
           method: 'PATCH',
           body: JSON.stringify(payload),
         });
+      },
+    },
+
+    corporateGroups: {
+      list: (params?: {
+        status?: string;
+        group_type?: string;
+        agency_id?: string;
+        search?: string;
+        page?: number;
+        page_size?: number;
+      }) => {
+        return this.request<
+          StandardResponse<{
+            items: CorporateGroup[];
+            total: number;
+            page: number;
+            page_size: number;
+            total_pages: number;
+            has_next: boolean;
+            has_prev: boolean;
+          }>
+        >('/api/v1/admin/corporate-groups', {
+          method: 'GET',
+          params: params as unknown as Record<string, unknown>,
+        });
+      },
+      get: (groupId: string) => {
+        return this.request<StandardResponse<CorporateGroupDetail>>(
+          `/api/v1/admin/corporate-groups/${groupId}`,
+          { method: 'GET' }
+        );
+      },
+      create: (payload: CorporateGroupCreatePayload) => {
+        return this.request<StandardResponse<CorporateGroupDetail>>('/api/v1/admin/corporate-groups', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      },
+      addMember: (groupId: string, payload: CorporateGroupMemberCreatePayload) => {
+        return this.request<StandardResponse<import('./types').CorporateGroupMember>>(
+          `/api/v1/admin/corporate-groups/${groupId}/members`,
+          { method: 'POST', body: JSON.stringify(payload) }
+        );
+      },
+      removeMember: (groupId: string, memberId: string) => {
+        return this.request<StandardResponse<import('./types').CorporateGroupMember>>(
+          `/api/v1/admin/corporate-groups/${groupId}/members/${memberId}`,
+          { method: 'DELETE' }
+        );
+      },
+      createBooking: (groupId: string, payload: CorporateGroupBookingCreatePayload) => {
+        return this.request<StandardResponse<import('./types').CorporateGroupBooking>>(
+          `/api/v1/admin/corporate-groups/${groupId}/bookings`,
+          { method: 'POST', body: JSON.stringify(payload) }
+        );
+      },
+      decideApproval: (groupId: string, decision: CorporateGroupApprovalDecision, note?: string) => {
+        return this.request<StandardResponse<CorporateGroupDetail>>(
+          `/api/v1/admin/corporate-groups/${groupId}/approvals`,
+          { method: 'POST', body: JSON.stringify({ decision, note }) }
+        );
+      },
+      getInvoice: (groupId: string) => {
+        return this.request<StandardResponse<import('./types').CorporateGroupInvoice>>(
+          `/api/v1/admin/corporate-groups/${groupId}/invoice`,
+          { method: 'GET' }
+        );
+      },
+      recordPayment: (
+        groupId: string,
+        payload: {
+          amount_bdt: number;
+          payment_method: string;
+          paid_by_member_id?: string | null;
+          transaction_reference?: string | null;
+          split_shares_bdt?: Record<string, number>;
+          note?: string | null;
+        }
+      ) => {
+        return this.request<StandardResponse<import('./types').CorporateGroupPayment>>(
+          `/api/v1/admin/corporate-groups/${groupId}/payments`,
+          { method: 'POST', body: JSON.stringify(payload) }
+        );
+      },
+    },
+
+    agencyAnalytics: {
+      getSummary: (params?: {
+        granularity?: AgencyAnalyticsGranularity;
+        date_from?: string;
+        date_to?: string;
+        agency_id?: string;
+      }) => {
+        return this.request<StandardResponse<AgencyAnalyticsSummary>>(
+          '/api/v1/admin/agency-analytics/summary',
+          { method: 'GET', params: params as unknown as Record<string, unknown> }
+        );
+      },
+      getTop: (params?: { date_from?: string; date_to?: string; agency_id?: string; limit?: number }) => {
+        return this.request<StandardResponse<AgencyAnalyticsTop>>('/api/v1/admin/agency-analytics/top', {
+          method: 'GET',
+          params: params as unknown as Record<string, unknown>,
+        });
+      },
+      getRetention: (params?: { date_from?: string; date_to?: string; agency_id?: string }) => {
+        return this.request<StandardResponse<AgencyAnalyticsRetention>>(
+          '/api/v1/admin/agency-analytics/retention',
+          { method: 'GET', params: params as unknown as Record<string, unknown> }
+        );
+      },
+      getAgencies: (params?: { date_from?: string; date_to?: string; agency_id?: string; limit?: number }) => {
+        return this.request<StandardResponse<AgencyAnalyticsComparison>>(
+          '/api/v1/admin/agency-analytics/agencies',
+          { method: 'GET', params: params as unknown as Record<string, unknown> }
+        );
+      },
+      downloadCsv: (params: {
+        dataset: 'summary' | 'top_destinations' | 'top_items' | 'retention' | 'agencies';
+        granularity?: AgencyAnalyticsGranularity;
+        date_from?: string;
+        date_to?: string;
+        agency_id?: string;
+      }) => {
+        const qs = new URLSearchParams();
+        for (const [key, value] of Object.entries(params)) {
+          if (value !== undefined && value !== null && value !== '') qs.set(key, String(value));
+        }
+        const suffix = qs.toString();
+        return this.requestBlob(
+          `/api/v1/admin/agency-analytics/export.csv${suffix ? `?${suffix}` : ''}`,
+          { method: 'GET' }
+        );
       },
     },
   };

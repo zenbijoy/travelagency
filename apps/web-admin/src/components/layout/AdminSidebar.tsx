@@ -26,6 +26,7 @@ import {
   MessageSquareWarning,
   Headphones,
   BarChart3,
+  Users,
   FileSpreadsheet,
   Plane,
   BellRing,
@@ -79,6 +80,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ currentPath, onNavig
       group: 'Travel Operations',
       items: [
         { id: 'bookings', label: 'All Bookings', path: '/bookings', icon: CalendarCheck2, module: 'bookings' },
+        { id: 'corporate-groups', label: 'Group & Corporate Travel', path: '/groups/corporate', icon: Users, module: 'bookings' },
         { id: 'flights', label: 'Flights & GDS Ops', path: '/flights', icon: Plane, module: 'flights' },
         { id: 'tours', label: 'Tour Packages', path: '/tours', icon: Compass, module: 'tours' },
         { id: 'guides', label: 'Local Guides & SOS', path: '/guides', icon: UserCheck, module: 'guides' },
@@ -108,6 +110,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ currentPath, onNavig
       group: 'Intelligence & Reports',
       items: [
         { id: 'analytics', label: 'Analytics (9 Domains)', path: '/analytics', icon: BarChart3, module: 'analytics' },
+        { id: 'agency-analytics', label: 'Agency Analytics', path: '/analytics/agency', icon: BarChart3, module: 'analytics' },
         { id: 'reports', label: 'Report Builder', path: '/reports', icon: FileSpreadsheet, module: 'reports' }
       ].filter(item => canAccessModule(item.module || ''))
     },

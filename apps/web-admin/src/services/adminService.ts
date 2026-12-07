@@ -41,6 +41,21 @@ import {
   type AdminVehicleBooking,
   type AdminVehiclePricingRule,
   type AdminVehicleMaintenanceLog,
+  type CorporateGroup,
+  type CorporateGroupDetail,
+  type CorporateGroupCreatePayload,
+  type CorporateGroupMember,
+  type CorporateGroupMemberCreatePayload,
+  type CorporateGroupBooking,
+  type CorporateGroupBookingCreatePayload,
+  type CorporateGroupApprovalDecision,
+  type CorporateGroupInvoice,
+  type CorporateGroupPayment,
+  type AgencyAnalyticsSummary,
+  type AgencyAnalyticsTop,
+  type AgencyAnalyticsRetention,
+  type AgencyAnalyticsComparison,
+  type AgencyAnalyticsGranularity,
 } from '@shopnojatra/api-client';
 import { adminApiClient, notifyAdminSessionExpired, API_BASE_URL, getStoredAdminToken } from '@/lib/authClient';
 export { adminApiClient };
@@ -1910,6 +1925,205 @@ class LiveAdminService {
         { method: 'GET' }
       );
       return res.data;
+    } catch (err) {
+      handleAdminApiError(err);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Corporate & Group Travel
+  // -------------------------------------------------------------------------
+  async listCorporateGroups(params?: {
+    status?: string;
+    group_type?: string;
+    agency_id?: string;
+    search?: string;
+    page?: number;
+    page_size?: number;
+  }): Promise<{ items: CorporateGroup[]; total: number; page: number; page_size: number; total_pages: number; has_next: boolean; has_prev: boolean }> {
+    try {
+      const res = await adminApiClient.admin.corporateGroups.list(params);
+      return res.data || { items: [], total: 0, page: 1, page_size: 20, total_pages: 1, has_next: false, has_prev: false };
+    } catch (err) {
+      handleAdminApiError(err);
+    }
+  }
+
+  async getCorporateGroup(groupId: string): Promise<CorporateGroupDetail> {
+    try {
+      const res = await adminApiClient.admin.corporateGroups.get(groupId);
+      if (!res.data) throw new Error('Corporate group not found');
+      return res.data;
+    } catch (err) {
+      handleAdminApiError(err);
+    }
+  }
+
+  async createCorporateGroup(payload: CorporateGroupCreatePayload): Promise<CorporateGroupDetail> {
+    try {
+      const res = await adminApiClient.admin.corporateGroups.create(payload);
+      if (!res.data) throw new Error('Failed to create corporate group');
+      return res.data;
+    } catch (err) {
+      handleAdminApiError(err);
+    }
+  }
+
+  async addCorporateGroupMember(groupId: string, payload: CorporateGroupMemberCreatePayload): Promise<CorporateGroupMember> {
+    try {
+      const res = await adminApiClient.admin.corporateGroups.addMember(groupId, payload);
+      if (!res.data) throw new Error('Failed to add member');
+      return res.data;
+    } catch (err) {
+      handleAdminApiError(err);
+    }
+  }
+
+  async removeCorporateGroupMember(groupId: string, memberId: string): Promise<CorporateGroupMember> {
+    try {
+      const res = await adminApiClient.admin.corporateGroups.removeMember(groupId, memberId);
+      if (!res.data) throw new Error('Failed to remove member');
+      return res.data;
+    } catch (err) {
+      handleAdminApiError(err);
+    }
+  }
+
+  async createCorporateGroupBooking(groupId: string, payload: CorporateGroupBookingCreatePayload): Promise<CorporateGroupBooking> {
+    try {
+      const res = await adminApiClient.admin.corporateGroups.createBooking(groupId, payload);
+      if (!res.data) throw new Error('Failed to create group booking');
+      return res.data;
+    } catch (err) {
+      handleAdminApiError(err);
+    }
+  }
+
+  async decideCorporateGroupApproval(
+    groupId: string,
+    decision: CorporateGroupApprovalDecision,
+    note?: string
+  ): Promise<CorporateGroupDetail> {
+    try {
+      const res = await adminApiClient.admin.corporateGroups.decideApproval(groupId, decision, note);
+      if (!res.data) throw new Error('Failed to record approval decision');
+      return res.data;
+    } catch (err) {
+      handleAdminApiError(err);
+    }
+  }
+
+  async getCorporateGroupInvoice(groupId: string): Promise<CorporateGroupInvoice> {
+    try {
+      const res = await adminApiClient.admin.corporateGroups.getInvoice(groupId);
+      if (!res.data) throw new Error('Invoice not found');
+      return res.data;
+    } catch (err) {
+      handleAdminApiError(err);
+    }
+  }
+
+  async recordCorporateGroupPayment(
+    groupId: string,
+    payload: {
+      amount_bdt: number;
+      payment_method: string;
+      paid_by_member_id?: string | null;
+      transaction_reference?: string | null;
+      split_shares_bdt?: Record<string, number>;
+      note?: string | null;
+    }
+  ): Promise<CorporateGroupPayment> {
+    try {
+      const res = await adminApiClient.admin.corporateGroups.recordPayment(groupId, payload);
+      if (!res.data) throw new Error('Failed to record payment');
+      return res.data;
+    } catch (err) {
+      handleAdminApiError(err);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Agency Analytics (totals, top sellers, retention, agency comparison)
+  // -------------------------------------------------------------------------
+  async getAgencyAnalyticsSummary(params?: {
+    granularity?: AgencyAnalyticsGranularity;
+    date_from?: string;
+    date_to?: string;
+    agency_id?: string;
+  }): Promise<AgencyAnalyticsSummary> {
+    try {
+      const res = await adminApiClient.admin.agencyAnalytics.getSummary(params);
+      if (!res.data) throw new Error('Agency analytics summary missing');
+      return res.data;
+    } catch (err) {
+      handleAdminApiError(err);
+    }
+  }
+
+  async getAgencyAnalyticsTop(params?: {
+    date_from?: string;
+    date_to?: string;
+    agency_id?: string;
+    limit?: number;
+  }): Promise<AgencyAnalyticsTop> {
+    try {
+      const res = await adminApiClient.admin.agencyAnalytics.getTop(params);
+      if (!res.data) throw new Error('Agency analytics top sellers missing');
+      return res.data;
+    } catch (err) {
+      handleAdminApiError(err);
+    }
+  }
+
+  async getAgencyAnalyticsRetention(params?: {
+    date_from?: string;
+    date_to?: string;
+    agency_id?: string;
+  }): Promise<AgencyAnalyticsRetention> {
+    try {
+      const res = await adminApiClient.admin.agencyAnalytics.getRetention(params);
+      if (!res.data) throw new Error('Agency analytics retention missing');
+      return res.data;
+    } catch (err) {
+      handleAdminApiError(err);
+    }
+  }
+
+  async getAgencyAnalyticsAgencies(params?: {
+    date_from?: string;
+    date_to?: string;
+    agency_id?: string;
+    limit?: number;
+  }): Promise<AgencyAnalyticsComparison> {
+    try {
+      const res = await adminApiClient.admin.agencyAnalytics.getAgencies(params);
+      if (!res.data) throw new Error('Agency analytics comparison missing');
+      return res.data;
+    } catch (err) {
+      handleAdminApiError(err);
+    }
+  }
+
+  async downloadAgencyAnalyticsCsv(params: {
+    dataset: 'summary' | 'top_destinations' | 'top_items' | 'retention' | 'agencies';
+    granularity?: AgencyAnalyticsGranularity;
+    date_from?: string;
+    date_to?: string;
+    agency_id?: string;
+  }): Promise<string> {
+    try {
+      const blob = await adminApiClient.admin.agencyAnalytics.downloadCsv(params);
+      const filename = `agency-analytics-${params.dataset}.csv`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      return filename;
     } catch (err) {
       handleAdminApiError(err);
     }

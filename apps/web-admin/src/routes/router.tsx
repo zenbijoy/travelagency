@@ -35,6 +35,8 @@ import { ReviewsModerationView } from '@/components/reviews/ReviewsModerationVie
 import { SupportCenterView } from '@/components/support/SupportCenterView';
 import { FraudDashboardView } from '@/components/fraud/FraudDashboardView';
 import { AnalyticsView } from '@/components/analytics/AnalyticsView';
+import { AgencyAnalyticsView } from '@/components/analytics/AgencyAnalyticsView';
+import { CorporateGroupsView } from '@/components/groups/CorporateGroupsView';
 import { ReportsView } from '@/components/reports/ReportsView';
 import { UsersDirectoryView } from '@/components/users/UsersDirectoryView';
 import { FlightsManagementView } from '@/components/flights/FlightsManagementView';
@@ -83,6 +85,8 @@ function RootComponent() {
       '/support': 'support',
       '/fraud': 'fraud',
       '/analytics': 'analytics',
+      '/analytics/agency': 'analytics',
+      '/groups/corporate': 'bookings',
       '/reports': 'reports'
     };
 
@@ -298,6 +302,18 @@ const cmsRoute = createRoute({
   component: CmsManagementView
 });
 
+const agencyAnalyticsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/analytics/agency',
+  component: AgencyAnalyticsView
+});
+
+const corporateGroupsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/groups/corporate',
+  component: CorporateGroupsView
+});
+
 const routeTree = rootRoute.addChildren([
   indexRoute,
   usersRoute,
@@ -313,6 +329,8 @@ const routeTree = rootRoute.addChildren([
   supportRoute,
   fraudRoute,
   analyticsRoute,
+  agencyAnalyticsRoute,
+  corporateGroupsRoute,
   reportsRoute,
   agenciesRoute,
   kycRoute,

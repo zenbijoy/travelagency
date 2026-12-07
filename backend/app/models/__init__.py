@@ -13,6 +13,14 @@ from app.models.admin_ops import (
 from app.models.agency import AgencyBankAccount, AgencyCommission, CommissionRule, CommissionRuleVersion
 from app.models.ai import AiConversation, AiMessage, TripPlan
 from app.models.base import TimestampMixin, UUIDMixin
+from app.models.corporate_group import (
+    CorporateGroup,
+    CorporateGroupApproval,
+    CorporateGroupBooking,
+    CorporateGroupInvoice,
+    CorporateGroupMember,
+    CorporateGroupPayment,
+)
 from app.models.booking import (
     Booking,
     BookingDocument,
@@ -299,6 +307,12 @@ __all__ = [
     "SubscriptionPlanVersion",
     "GroupTrip",
     "GroupMember",
+    "CorporateGroup",
+    "CorporateGroupMember",
+    "CorporateGroupBooking",
+    "CorporateGroupApproval",
+    "CorporateGroupInvoice",
+    "CorporateGroupPayment",
     "GroupTripWallet",
     "GroupWalletTransaction",
     "GroupTripBooking",

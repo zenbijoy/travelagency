@@ -5,7 +5,9 @@ Combines all domain endpoint modules under /api/v1.
 
 from fastapi import APIRouter
 
+from app.api.v1.endpoints.admin_agency_analytics import router as admin_agency_analytics_router
 from app.api.v1.endpoints.admin_analytics import router as admin_analytics_router
+from app.api.v1.endpoints.admin_corporate_groups import router as admin_corporate_groups_router
 from app.api.v1.endpoints.admin_backups import router as admin_backups_router
 from app.api.v1.endpoints.admin_bookings import router as admin_bookings_router
 from app.api.v1.endpoints.admin_cms import router as admin_cms_router
@@ -96,6 +98,8 @@ api_v1_router.include_router(admin_fraud_router)
 api_v1_router.include_router(admin_guides_router)
 api_v1_router.include_router(admin_flights_router)
 api_v1_router.include_router(admin_analytics_router)
+api_v1_router.include_router(admin_agency_analytics_router)
+api_v1_router.include_router(admin_corporate_groups_router)
 api_v1_router.include_router(agency_earnings_router)
 api_v1_router.include_router(agency_portal_router)
 api_v1_router.include_router(kyc_router)
