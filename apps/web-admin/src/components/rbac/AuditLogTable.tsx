@@ -65,12 +65,23 @@ export const AuditLogTable: React.FC = () => {
     loadLogs();
   };
 
-  const roleColors: Record<AdminRole, 'purple' | 'blue' | 'emerald' | 'amber' | 'slate'> = {
+  const roleColors: Record<AdminRole, 'emerald' | 'rose' | 'amber' | 'blue' | 'purple' | 'slate' | 'navy'> = {
     super_admin: 'purple',
+    main_admin: 'purple',
     ops_admin: 'blue',
+    booking_admin: 'blue',
+    flight_admin: 'blue',
+    hotel_admin: 'emerald',
+    tour_admin: 'emerald',
+    agency_admin: 'emerald',
     finance_admin: 'emerald',
+    accountant_admin: 'emerald',
+    marketing_admin: 'amber',
+    content_admin: 'amber',
     support_admin: 'amber',
-    readonly: 'slate'
+    fraud_admin: 'rose',
+    readonly: 'slate',
+    custom_role: 'slate'
   };
 
   const columns = useMemo<ColumnDef<AuditLogEntry>[]>(

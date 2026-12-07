@@ -158,6 +158,34 @@ class FlightGdsService:
         # 2. Authoritative verified schedule inventory
         return await self._generate_verified_schedule_offers(req, session)
 
+    async def search_flights_with_provider(
+        self,
+        req: FlightGdsSearchRequest,
+        provider: Any,
+        db: Optional[AsyncSession] = None,
+    ) -> List[FlightGdsOffer]:
+        """Search flight offers using a specific GDS provider adapter with DB/schedule fallback."""
+        provider_name = provider.value if hasattr(provider, "value") else str(provider).lower()
+        session = db or self.db
+        if provider_name == "amadeus":
+            token = await self._get_amadeus_access_token()
+            if token:
+                try:
+                    live = await self._search_amadeus_live(token, req)
+                    if live:
+                        return live
+                except Exception as exc:
+                    logger.warning(f"Provider {provider_name} live search failed: {exc}")
+        if session:
+            try:
+                db_offers = await self._search_database_flights(session, req)
+                if db_offers:
+                    return [o.model_copy(update={"gds_provider": provider_name}) for o in db_offers]
+            except Exception as exc:
+                logger.warning(f"Database search for {provider_name} failed: {exc}")
+        fallback = await self._generate_verified_schedule_offers(req, session)
+        return [o.model_copy(update={"gds_provider": provider_name}) for o in fallback]
+
     async def _search_database_flights(self, session: AsyncSession, req: FlightGdsSearchRequest) -> List[FlightGdsOffer]:
         """Query real flights stored in PostgreSQL database with Airline and Airport joins."""
         stmt = (

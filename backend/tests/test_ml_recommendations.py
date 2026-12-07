@@ -435,9 +435,35 @@ async def test_v4_tour_endpoints_and_standalone_microservice():
         assert any(s["name"] == "qdrant-vector-db" for s in services)
         assert any(s["name"] == "meilisearch-lexical" for s in services)
 
-        metrics_resp = await client.get("/api/v1/ml/metrics/summary")
-        assert metrics_resp.status_code == 200
-        assert metrics_resp.json()["data"]["tour_count"] >= 6
+        metrics_unauth = await client.get("/api/v1/ml/metrics/summary")
+        assert metrics_unauth.status_code == 401
+        bandit_unauth = await client.get("/api/v1/ml/bandit-arms")
+        assert bandit_unauth.status_code == 401
+        sync_unauth = await client.post("/api/v1/ml/sync-catalog")
+        assert sync_unauth.status_code == 401
+
+        from app.api.deps import require_admin
+        from app.schemas.user import CurrentUser, UserRole
+        import uuid
+
+        app.dependency_overrides[require_admin] = lambda: CurrentUser(
+            id=uuid.uuid4(),
+            email="admin@shopnojatra.com",
+            full_name="ML Admin",
+            role=UserRole.ADMIN,
+            roles=["admin"],
+            admin_role="super_admin",
+            is_active=True,
+        )
+        try:
+            metrics_resp = await client.get("/api/v1/ml/metrics/summary")
+            assert metrics_resp.status_code == 200
+            assert metrics_resp.json()["data"]["tour_count"] >= 6
+
+            bandit_resp = await client.get("/api/v1/ml/bandit-arms")
+            assert bandit_resp.status_code == 200
+        finally:
+            app.dependency_overrides.pop(require_admin, None)
 
     # Standalone tour_recommender microservice app
     from microservices.tour_recommender.main import app as ms_app

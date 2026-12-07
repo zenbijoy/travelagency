@@ -7,8 +7,8 @@ refund workflow state tracking, and hotel payout disbursement requests.
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Integer, Numeric, Text, func
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, Numeric, Text, func
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
 
 from app.core.database import Base
@@ -76,6 +76,33 @@ class HotelPayoutRequest(Base, TimestampMixin, UUIDMixin):
     payout_reference: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
     status: Mapped[str] = mapped_column(Text, default="processing", nullable=False, index=True)
     processed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AdminRole(Base, TimestampMixin, UUIDMixin):
+    """Custom admin role definition for granular RBAC."""
+    __tablename__ = "admin_roles"
+
+    name: Mapped[str] = mapped_column(Text, nullable=False, index=True)
+    slug: Mapped[str] = mapped_column(Text, unique=True, nullable=False, index=True)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    is_system: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    permissions: Mapped[list["AdminRolePermission"]] = relationship(
+        "AdminRolePermission", back_populates="role", cascade="all, delete-orphan"
+    )
+
+
+class AdminRolePermission(Base, TimestampMixin, UUIDMixin):
+    """Permission granted to an admin role."""
+    __tablename__ = "admin_role_permissions"
+
+    role_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("admin_roles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    permission: Mapped[str] = mapped_column(Text, nullable=False, index=True)
+
+    role: Mapped["AdminRole"] = relationship("AdminRole", back_populates="permissions")
 
 
 class SystemIncident(Base, TimestampMixin, UUIDMixin):

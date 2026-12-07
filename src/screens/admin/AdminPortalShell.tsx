@@ -37,7 +37,6 @@ import {
 const AdminDashboard = React.lazy(() => import("./AdminDashboard").then((m) => ({ default: m.AdminDashboard })));
 const UserManagementScreen = React.lazy(() => import("./UserManagementScreen").then((m) => ({ default: m.UserManagementScreen })));
 const AgencyManagementScreen = React.lazy(() => import("./AgencyManagementScreen").then((m) => ({ default: m.AgencyManagementScreen })));
-const AgenAgencyManagementScreen = React.lazy(() => import("./AgenAgencyManagementScreen"));
 const DestinationManagementScreen = React.lazy(() => import("./DestinationManagementScreen").then((m) => ({ default: m.DestinationManagementScreen })));
 const RefundManagementScreen = React.lazy(() => import("./RefundManagementScreen").then((m) => ({ default: m.RefundManagementScreen })));
 const MarketingScreen = React.lazy(() => import("./MarketingScreen").then((m) => ({ default: m.MarketingScreen })));
@@ -521,9 +520,9 @@ const AdminPortalShellInner: React.FC<AdminPortalShellProps> = ({
       case "hotels":
         return <HotelManagementScreen admin={admin} />;
       case "agencies":
-        return <AgencyManagementScreen admin={admin} />;
+        return <AgencyManagementScreen admin={admin} mode="directory" />;
       case "agency-ops":
-        return <AgenAgencyManagementScreen />;
+        return <AgencyManagementScreen admin={admin} mode="operations" />;
       case "agency-kyc":
         return <AgencyKycReviewScreen />;
       case "marketplace":

@@ -2,13 +2,12 @@
 Pydantic Schemas for Hotel Channel Manager & AI Dynamic Pricing.
 """
 
+import uuid
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Dict, List, Literal, Optional
-import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-
 
 REDACTED_SECRET_PLACEHOLDER = "***REDACTED***"
 _SENSITIVE_CONFIG_TOKENS = (
@@ -41,7 +40,7 @@ def redact_sensitive_ota_config(value: Any) -> Any:
     return value
 
 
-OtaProviderType = Literal['booking_com', 'airbnb', 'shopnojatra', 'agoda', 'expedia', 'ical', 'other']
+OtaProviderType = Literal['booking_com', 'airbnb', 'shopnojatra', 'agoda', 'expedia', 'hotelbeds', 'ical', 'other']
 SyncStatusType = Literal['synced', 'syncing', 'error', 'pending', 'locked']
 PricingCategoryType = Literal[
     'eid_holiday', 'puja_holiday', 'pohela_boishakh', 'long_weekend', 

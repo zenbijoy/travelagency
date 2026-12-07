@@ -2,49 +2,80 @@
 Export all SQLAlchemy declarative models.
 """
 
+from app.models.admin_ops import (
+    AdminAuditLog,
+    AdminRole,
+    AdminRolePermission,
+    HotelPayoutRequest,
+    RefundRequestRecord,
+    SystemIncident,
+)
+from app.models.agency import AgencyBankAccount, AgencyCommission, CommissionRule, CommissionRuleVersion
+from app.models.ai import AiConversation, AiMessage, TripPlan
 from app.models.base import TimestampMixin, UUIDMixin
-from app.models.user import (
-    AccountProfile,
-    AdminUser,
-    Agency,
-    AgencyTeamMember,
-    HotelStaff,
-    UserProfile,
+from app.models.booking import (
+    Booking,
+    BookingDocument,
+    BookingEvent,
+    BookingItem,
+    BookingPassenger,
+    BookingPayment,
+    BookingQuote,
+    BookingSagaExecution,
+)
+from app.models.coupon import CouponRedemption, MarketingCampaign, PromoCode
+from app.models.discovery import Destination, DiscoverySearchHistory, DiscoveryWishlistItem
+from app.models.flight import Airline, Airport, Flight, FlightDisruption, FlightPricingRule, FlightSeat
+from app.models.flight_gds import FlightGdsBooking
+from app.models.group_trip import (
+    GroupMember,
+    GroupTrip,
+    GroupTripBooking,
+    GroupTripWallet,
+    GroupWalletTransaction,
+    TripExpense,
 )
 from app.models.hotel import Hotel, HotelReview, HotelRoom, HotelRoomAvailability
-from app.models.flight import Airline, Airport, Flight, FlightSeat
-from app.models.booking import Booking, BookingEvent, BookingItem, BookingPassenger, BookingPayment, BookingQuote
-from app.models.tenant import (
-    Cell,
-    Organization,
-    OrganizationMembership,
-    Tenant,
-    TenantCellAssignment,
-    TenantMembership,
+from app.models.hotel_channel_manager import (
+    HotelAiPricingRule,
+    HotelChannelMapping,
+    HotelDoubleBookingLock,
+    HotelDynamicPricingLog,
+    HotelHolidayEvent,
+    HotelIcalFeed,
+    HotelOtaConnection,
+    HotelOtaSyncJob,
 )
-from app.models.payment import (
-    Payment,
-    PaymentSecurityNonce,
-    PaymentTransaction,
-    PaymentWebhookLog,
+from app.models.hotel_pms import (
+    HotelFolio,
+    HotelFolioItem,
+    HotelGuestKey,
+    HotelHousekeepingTask,
+    HotelMaintenanceTicket,
+    HotelRateRule,
+    HotelRoomUnit,
+)
+from app.models.kyc import KYCAuditLog, KYCCheck, KYCDocument, KYCSubmission
+from app.models.ledger import LedgerAccount, LedgerEntry, Payout, PayoutBatch, SettlementRecord
+from app.models.local_commerce import (
+    MarketplaceBargainOffer,
+    MarketplaceGiCertificate,
+    MarketplaceOrder,
+    MarketplaceOrderItem,
+    MarketplaceProduct,
+    MarketplaceProductReview,
+    MarketplaceSeller,
 )
 from app.models.loyalty import LoyaltyAccount, LoyaltyPointsTransaction
-from app.models.agency import AgencyBankAccount, AgencyCommission
-from app.models.ai import AiConversation, AiMessage, TripPlan
-from app.models.discovery import Destination, DiscoverySearchHistory, DiscoveryWishlistItem
-from app.models.price_alert import PriceAlert, PriceSnapshot
-from app.models.ledger import LedgerAccount, LedgerEntry, PayoutBatch, Payout
-from app.models.kyc import KYCSubmission, KYCDocument, KYCCheck, KYCAuditLog
-from app.models.ticket import Ticket, TicketScan
 from app.models.marketplace import (
-    ProviderProfileModel,
-    ProviderDocumentModel,
-    ProviderServiceModel,
     MarketplaceBookingModel,
-    TripSessionModel,
-    TripLocationModel,
-    TripEmergencyEventModel,
     MarketplaceReviewModel,
+    ProviderDocumentModel,
+    ProviderProfileModel,
+    ProviderServiceModel,
+    TripEmergencyEventModel,
+    TripLocationModel,
+    TripSessionModel,
 )
 from app.models.notification import (
     Notification,
@@ -58,6 +89,12 @@ from app.models.notification import (
     NotificationTemplate,
     NotificationUserPreference,
     ScheduledNotification,
+)
+from app.models.payment import (
+    Payment,
+    PaymentSecurityNonce,
+    PaymentTransaction,
+    PaymentWebhookLog,
 )
 from app.models.personalization import (
     ContextualTravelCondition,
@@ -73,54 +110,28 @@ from app.models.personalization import (
     UserProfileChangeLog,
     UserProfileDimension,
 )
-from app.models.group_trip import (
-    GroupTrip,
-    GroupMember,
-    GroupTripWallet,
-    GroupWalletTransaction,
-    GroupTripBooking,
-    TripExpense,
-)
+from app.models.price_alert import PriceAlert, PriceSnapshot
 from app.models.ride import (
     DeliveryJob,
     RideLocationPing,
-    RideRequest,
-    RideTrip,
     RiderEarningsLedger,
+    RideRequest,
     RiderPayout,
     RiderProfile,
     RiderVehicle,
-)
-from app.models.hotel_pms import (
-    HotelFolio,
-    HotelFolioItem,
-    HotelGuestKey,
-    HotelHousekeepingTask,
-    HotelMaintenanceTicket,
-    HotelRateRule,
-    HotelRoomUnit,
-)
-from app.models.hotel_channel_manager import (
-    HotelOtaConnection,
-    HotelChannelMapping,
-    HotelDoubleBookingLock,
-    HotelAiPricingRule,
-    HotelDynamicPricingLog,
-    HotelIcalFeed,
-    HotelHolidayEvent,
-)
-from app.models.local_commerce import (
-    MarketplaceBargainOffer,
-    MarketplaceGiCertificate,
-    MarketplaceOrder,
-    MarketplaceOrderItem,
-    MarketplaceProduct,
-    MarketplaceProductReview,
-    MarketplaceSeller,
+    RideTrip,
 )
 from app.models.subscription_plan import (
     SubscriptionPlan,
     SubscriptionPlanVersion,
+)
+from app.models.tenant import (
+    Cell,
+    Organization,
+    OrganizationMembership,
+    Tenant,
+    TenantCellAssignment,
+    TenantMembership,
 )
 from app.models.tenant_subscription import (
     SubscriptionAuditLog,
@@ -128,19 +139,43 @@ from app.models.tenant_subscription import (
     TenantSubscription,
     UsageMeterEvent,
 )
-from app.models.flight_gds import FlightGdsBooking
-from app.models.admin_ops import (
-    AdminAuditLog,
-    HotelPayoutRequest,
-    RefundRequestRecord,
-    SystemIncident,
+from app.models.ticket import Ticket, TicketScan
+from app.models.fleet import (
+    FleetDriver,
+    FleetVehicle,
+    VehicleAvailabilitySlot,
+    VehicleBooking,
+    VehicleDocument,
+    VehicleMaintenanceLog,
+    VehiclePricingRule,
+    VehicleTelemetryHistory,
+)
+from app.models.tour import (
+    Tour,
+    TourDeparture,
+    TourInclusionExclusion,
+    TourItineraryDay,
+    TourPricingTier,
 )
 from app.models.transit import (
-    RailwayStation,
-    RailwayTrain,
     IntercityTransit,
     OtpVerification,
+    RailwayStation,
+    RailwayTrain,
     SmsDispatchLog,
+)
+from app.models.analytics_report import ReportExportLog, ScheduledReport
+from app.models.cms import CmsBlogArticle, CmsHomepageSection, CmsPage, CmsTranslation
+from app.models.fraud import FraudCase, FraudDetectionLog, FraudRule, SuspiciousActivity
+from app.models.review import AdminReview
+from app.models.support import SupportTicket, TicketMessage
+from app.models.user import (
+    AccountProfile,
+    AdminUser,
+    Agency,
+    AgencyTeamMember,
+    HotelStaff,
+    UserProfile,
 )
 
 __all__ = [
@@ -182,6 +217,7 @@ __all__ = [
     "LedgerAccount",
     "LedgerEntry",
     "PayoutBatch",
+    "SettlementRecord",
     "Payout",
     "KYCSubmission",
     "KYCDocument",
@@ -242,6 +278,7 @@ __all__ = [
     "HotelRateRule",
     "HotelGuestKey",
     "HotelOtaConnection",
+    "HotelOtaSyncJob",
     "HotelChannelMapping",
     "HotelDoubleBookingLock",
     "HotelAiPricingRule",
@@ -255,6 +292,9 @@ __all__ = [
     "MarketplaceBargainOffer",
     "MarketplaceOrderItem",
     "MarketplaceProductReview",
+    "CouponRedemption",
+    "MarketingCampaign",
+    "PromoCode",
     "SubscriptionPlan",
     "SubscriptionPlanVersion",
     "GroupTrip",
@@ -273,7 +313,31 @@ __all__ = [
     "DiscoveryWishlistItem",
     "DiscoverySearchHistory",
     "AdminAuditLog",
+    "AdminRole",
+    "AdminRolePermission",
     "RefundRequestRecord",
     "HotelPayoutRequest",
     "SystemIncident",
+    "Tour",
+    "TourItineraryDay",
+    "TourDeparture",
+    "TourPricingTier",
+    "TourInclusionExclusion",
+    "FleetDriver",
+    "FleetVehicle",
+    "VehicleDocument",
+    "VehicleAvailabilitySlot",
+    "VehicleBooking",
+    "VehiclePricingRule",
+    "VehicleMaintenanceLog",
+    "VehicleTelemetryHistory",
+    "AdminReview",
+    "SupportTicket",
+    "TicketMessage",
+    "FraudDetectionLog",
+    "SuspiciousActivity",
+    "FraudRule",
+    "FraudCase",
+    "ScheduledReport",
+    "ReportExportLog",
 ]

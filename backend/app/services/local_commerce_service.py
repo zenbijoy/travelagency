@@ -663,7 +663,7 @@ class LocalCommerceService:
         bundle_disc = (
             _round_paisa(Decimal(subtotal) * HAMPER_BUNDLE_DISCOUNT_RATE) if bundle_applied else 0
         )
-        promo_disc = resolve_promo_discount_paisa(request.promo_code, subtotal)
+        promo_disc = await resolve_promo_discount_paisa(self.db, request.promo_code, subtotal)
         total_disc = min(subtotal, bundle_disc + promo_disc)
         total_paisa = max(0, subtotal - total_disc) + shipping + HAMPER_PACKAGING_FEE_PAISA
 
@@ -862,7 +862,7 @@ class LocalCommerceService:
         discount_paisa = 0
         if request.is_gift_hamper and len(sorted_items) >= 3:
             discount_paisa += _round_paisa(Decimal(subtotal_paisa) * HAMPER_BUNDLE_DISCOUNT_RATE)
-        discount_paisa += resolve_promo_discount_paisa(request.promo_code, subtotal_paisa)
+        discount_paisa += await resolve_promo_discount_paisa(self.db, request.promo_code, subtotal_paisa)
         discount_paisa = min(subtotal_paisa, discount_paisa)
         total_paisa = max(0, subtotal_paisa - discount_paisa) + shipping_paisa + hamper_paisa
 

@@ -42,6 +42,15 @@ class Booking(Base, TimestampMixin, UUIDMixin):
     confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     cancelled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    rejected_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    held_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    rescheduled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # Operational assignments & flexible metadata
+    assigned_agent_id: Mapped[Optional[uuid.UUID]] = mapped_column(index=True, nullable=True)
+    assigned_guide_id: Mapped[Optional[uuid.UUID]] = mapped_column(index=True, nullable=True)
+    assigned_vehicle_id: Mapped[Optional[uuid.UUID]] = mapped_column(index=True, nullable=True)
+    booking_metadata: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
 
     # Multi-tenancy isolation boundary (resolved server-side, never from client).
     tenant_id: Mapped[Optional[uuid.UUID]] = mapped_column(
@@ -58,6 +67,7 @@ class Booking(Base, TimestampMixin, UUIDMixin):
     passengers: Mapped[List["BookingPassenger"]] = relationship("BookingPassenger", back_populates="booking", cascade="all, delete-orphan")
     payments: Mapped[List["BookingPayment"]] = relationship("BookingPayment", back_populates="booking", cascade="all, delete-orphan")
     events: Mapped[List["BookingEvent"]] = relationship("BookingEvent", back_populates="booking", cascade="all, delete-orphan")
+    documents: Mapped[List["BookingDocument"]] = relationship("BookingDocument", back_populates="booking", cascade="all, delete-orphan")
 
 
 class BookingItem(Base, UUIDMixin):
@@ -160,6 +170,48 @@ class BookingQuote(Base, TimestampMixin, UUIDMixin):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     redeemed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     redeemed_booking_id: Mapped[Optional[uuid.UUID]] = mapped_column(nullable=True, index=True)
+
+
+class BookingDocument(Base, UUIDMixin):
+    """Supporting travel documents, invoices, and vouchers attached to a booking."""
+    __tablename__ = "booking_documents"
+
+    booking_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("bookings.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    document_type: Mapped[str] = mapped_column(String(100), nullable=False, default="document")
+    title: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    document_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    document_path: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    mime_type: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    size_bytes: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    uploaded_by: Mapped[Optional[uuid.UUID]] = mapped_column(nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    generated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+    booking: Mapped["Booking"] = relationship("Booking", back_populates="documents")
+
+
+class BookingSagaExecution(Base, TimestampMixin, UUIDMixin):
+    """Durable Booking Saga Execution State Machine (Temporal Pattern)."""
+    __tablename__ = "booking_saga_executions"
+
+    idempotency_key: Mapped[str] = mapped_column(Text, unique=True, nullable=False, index=True)
+    trip_booking_id: Mapped[Optional[uuid.UUID]] = mapped_column(nullable=True, index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    current_step: Mapped[str] = mapped_column(Text, default="INITIALIZED", nullable=False, index=True)
+    step_states: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    services_payload: Mapped[List[Dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    total_amount: Mapped[float] = mapped_column(Numeric(12, 2), default=0.0, nullable=False)
+    currency: Mapped[str] = mapped_column(Text, default="BDT", nullable=False)
+    error_details: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
 
 
 

@@ -1,7 +1,6 @@
 import React from 'react';
 import { AdminSidebar } from './AdminSidebar';
 import { AdminHeader } from './AdminHeader';
-import { AdminLoginForm } from '@/components/auth/AdminLoginForm';
 import { useAuth } from '@/context/AuthContext';
 
 interface AdminShellProps {
@@ -22,7 +21,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   const { user } = useAuth();
 
   if (!user) {
-    return <AdminLoginForm />;
+    return <div className="flex h-screen w-screen items-center justify-center bg-navy-950 text-slate-100">Admin authentication required. Please use Supabase authentication.</div>;
   }
 
   return (
@@ -31,6 +30,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <AdminHeader
           currentPath={currentPath}
+          onNavigate={onNavigate}
           onRefresh={onRefresh}
           isRefreshing={isRefreshing}
         />

@@ -89,6 +89,25 @@ import {
   ScheduledNotificationUpdateApi,
   TestNotificationResultApi,
   SyncAutomaticRemindersResultApi,
+  AdminBookingDetail,
+  AdminBookingListResponse,
+  AdminBookingAssignmentOptions,
+  AdminManualBookingCreatePayload,
+  AdminCommissionRule,
+  AdminCommissionRuleVersion,
+  AdminCommissionReport,
+  AdminAgencyWalletStatement,
+  AdminTourItem,
+  AdminTourAnalytics,
+  AdminTourItineraryDay,
+  AdminTourDeparture,
+  AdminTourParticipantsResponse,
+  AdminFleetDriver,
+  AdminFleetVehicle,
+  AdminVehicleDocument,
+  AdminVehicleBooking,
+  AdminVehiclePricingRule,
+  AdminVehicleMaintenanceLog,
 } from './types';
 
 export interface ApiClientConfig {
@@ -133,6 +152,44 @@ export class ShopnoJatraClient {
     this.defaultHeaders = config.defaultHeaders || {};
     this.fetchFn = config.fetch || (typeof window !== 'undefined' ? window.fetch.bind(window) : globalThis.fetch);
     this.timeoutMs = config.timeoutMs ?? 20000;
+  }
+
+  public async requestBlob(
+    endpoint: string,
+    options: RequestInit & { timeoutMs?: number } = {}
+  ): Promise<Blob> {
+    const { timeoutMs, headers: customHeaders, signal: externalSignal, ...customOptions } = options;
+    const url = `${this.baseUrl.replace(/\/+$/, '')}/${endpoint.replace(/^\/+/, '')}`;
+    const headers: Record<string, string> = {
+      Accept: 'application/pdf, application/octet-stream',
+      ...this.defaultHeaders,
+      ...((customHeaders as Record<string, string>) || {}),
+    };
+    if (this.apiKey) headers['X-API-Key'] = this.apiKey;
+    if (this.getToken) {
+      const token = await this.getToken();
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+    }
+    const effectiveTimeout = timeoutMs ?? this.timeoutMs;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
+    const timeoutHandle =
+      controller && effectiveTimeout > 0 && !externalSignal
+        ? setTimeout(() => controller.abort(), effectiveTimeout)
+        : undefined;
+    try {
+      const response = await this.fetchFn(url, {
+        ...customOptions,
+        headers,
+        signal: externalSignal ?? controller?.signal,
+      });
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new ApiClientError(response.status, response.statusText, errData);
+      }
+      return await response.blob();
+    } finally {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
+    }
   }
 
   /**
@@ -946,12 +1003,105 @@ export class ShopnoJatraClient {
       });
     },
 
+    createAgency: (payload: Record<string, unknown>) => {
+      return this.request<StandardResponse<any>>('/api/v1/admin/agencies', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    updateAgency: (agencyId: string, payload: Record<string, unknown>) => {
+      return this.request<StandardResponse<any>>(`/api/v1/admin/agencies/${agencyId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    getAgencyWalletStatement: (agencyId: string) => {
+      return this.request<StandardResponse<AdminAgencyWalletStatement>>(
+        `/api/v1/admin/agencies/${agencyId}/wallet-statement`,
+        { method: 'GET' }
+      );
+    },
+
     listHotels: (params?: { status?: string; search?: string }) => {
       return this.request<StandardResponse<any[]>>('/api/v1/admin/hotels', {
         method: 'GET',
         params: params as unknown as Record<string, unknown>,
       });
     },
+
+    getHotel: (hotelId: string) =>
+      this.request<StandardResponse<any>>(`/api/v1/admin/hotels/${hotelId}`, { method: 'GET' }),
+
+    createHotel: (payload: Record<string, unknown>) =>
+      this.request<StandardResponse<any>>('/api/v1/admin/hotels', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+
+    updateHotel: (hotelId: string, payload: Record<string, unknown>) =>
+      this.request<StandardResponse<any>>(`/api/v1/admin/hotels/${hotelId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }),
+
+    archiveHotel: (hotelId: string) =>
+      this.request<StandardResponse<any>>(`/api/v1/admin/hotels/${hotelId}`, { method: 'DELETE' }),
+
+    listHotelRooms: (hotelId: string, params?: { from_date?: string; to_date?: string }) =>
+      this.request<StandardResponse<any[]>>(`/api/v1/admin/hotels/${hotelId}/rooms`, {
+        method: 'GET',
+        params: params as Record<string, unknown> | undefined,
+      }),
+
+    createHotelRoom: (hotelId: string, payload: Record<string, unknown>) =>
+      this.request<StandardResponse<any>>(`/api/v1/admin/hotels/${hotelId}/rooms`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+
+    updateHotelRoom: (hotelId: string, roomId: string, payload: Record<string, unknown>) =>
+      this.request<StandardResponse<any>>(`/api/v1/admin/hotels/${hotelId}/rooms/${roomId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }),
+
+    updateHotelInventory: (hotelId: string, roomId: string, payload: Record<string, unknown>) =>
+      this.request<StandardResponse<any>>(`/api/v1/admin/hotels/${hotelId}/rooms/${roomId}/inventory`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }),
+
+    getHotelPricing: (hotelId: string) =>
+      this.request<StandardResponse<any[]>>(`/api/v1/admin/hotels/${hotelId}/pricing`, { method: 'GET' }),
+
+    updateHotelPricing: (hotelId: string, payload: Record<string, unknown>) =>
+      this.request<StandardResponse<any>>(`/api/v1/admin/hotels/${hotelId}/pricing`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }),
+
+    getHotelPolicies: (hotelId: string) =>
+      this.request<StandardResponse<any>>(`/api/v1/admin/hotels/${hotelId}/policies`, { method: 'GET' }),
+
+    updateHotelPolicies: (hotelId: string, payload: Record<string, unknown>) =>
+      this.request<StandardResponse<any>>(`/api/v1/admin/hotels/${hotelId}/policies`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }),
+
+    listHotelReservations: (hotelId: string, params?: { from_date?: string; to_date?: string }) =>
+      this.request<StandardResponse<any[]>>(`/api/v1/admin/hotels/${hotelId}/reservations`, {
+        method: 'GET',
+        params: params as Record<string, unknown> | undefined,
+      }),
+
+    updateHotelReservation: (hotelId: string, bookingId: string, payload: Record<string, unknown>) =>
+      this.request<StandardResponse<any>>(`/api/v1/admin/hotels/${hotelId}/reservations/${bookingId}/actions`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
 
     updateHotelStatus: (hotelId: string, payload: { status: string; reason: string }) => {
       return this.request<StandardResponse<any>>(`/api/v1/admin/hotels/${hotelId}/status`, {
@@ -996,10 +1146,38 @@ export class ShopnoJatraClient {
       return this.request<StandardResponse<any[]>>('/api/v1/admin/rbac/users', { method: 'GET' });
     },
 
+    createRbacUser: (payload: { user_email: string; full_name?: string; role_id: string; permissions?: Record<string, boolean> }) => {
+      return this.request<StandardResponse<any>>('/api/v1/admin/rbac/users', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+
     updateRbacUser: (adminId: string, payload: { role?: string; status?: string; permissions?: Record<string, boolean> }) => {
       return this.request<StandardResponse<any>>(`/api/v1/admin/rbac/users/${adminId}`, {
         method: 'PATCH',
         body: JSON.stringify(payload),
+      });
+    },
+
+    listRbacRoles: () => {
+      return this.request<StandardResponse<any[]>>('/api/v1/admin/rbac/roles', { method: 'GET' });
+    },
+
+    getRbacRole: (roleId: string) => {
+      return this.request<StandardResponse<any>>(`/api/v1/admin/rbac/roles/${roleId}`, { method: 'GET' });
+    },
+
+    updateRbacRole: (roleId: string, payload: { name?: string; description?: string; permissions?: string[] }) => {
+      return this.request<StandardResponse<any>>(`/api/v1/admin/rbac/roles/${roleId}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    deleteRbacRole: (roleId: string) => {
+      return this.request<StandardResponse<any>>(`/api/v1/admin/rbac/roles/${roleId}`, {
+        method: 'DELETE',
       });
     },
 
@@ -1078,10 +1256,62 @@ export class ShopnoJatraClient {
       });
     },
 
-    exportPayoutCsv: (batchId: string) => {
+    exportPayoutCsv: (batchId: string, format: 'bank' | 'bkash' = 'bank') => {
       return this.request<string>(`/api/v1/admin/payouts/batches/${batchId}/export-csv`, {
         method: 'GET',
+        params: { format },
       });
+    },
+
+    commissions: {
+      listRules: (params?: { scope?: string; service_type?: string; agency_id?: string; active_only?: boolean }) => {
+        return this.request<StandardResponse<AdminCommissionRule[]>>('/api/v1/admin/commissions/rules', {
+          method: 'GET',
+          params: params as unknown as Record<string, unknown>,
+        });
+      },
+
+      createRule: (payload: Record<string, unknown>) => {
+        return this.request<StandardResponse<AdminCommissionRule>>('/api/v1/admin/commissions/rules', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      },
+
+      updateRule: (ruleId: string, payload: Record<string, unknown>) => {
+        return this.request<StandardResponse<AdminCommissionRule>>(`/api/v1/admin/commissions/rules/${ruleId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+      },
+
+      getRuleVersions: (ruleId: string) => {
+        return this.request<StandardResponse<AdminCommissionRuleVersion[]>>(
+          `/api/v1/admin/commissions/rules/${ruleId}/versions`,
+          { method: 'GET' }
+        );
+      },
+
+      previewCalculation: (payload: {
+        base_amount_paisa: number;
+        service_type: string;
+        agency_id?: string;
+        destination?: string;
+        season_tag?: string;
+        promo_code?: string;
+      }) => {
+        return this.request<StandardResponse<Record<string, unknown>>>('/api/v1/admin/commissions/calculate-preview', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      },
+
+      getReports: (params?: { agency_id?: string }) => {
+        return this.request<StandardResponse<AdminCommissionReport>>('/api/v1/admin/commissions/reports', {
+          method: 'GET',
+          params: params as unknown as Record<string, unknown>,
+        });
+      },
     },
 
     // KYC Admin queue
@@ -1126,6 +1356,387 @@ export class ShopnoJatraClient {
             body: JSON.stringify(data),
           }
         );
+      },
+    },
+
+    // Admin Booking Management & Automated Operations
+    bookings: {
+      list: (params?: {
+        vertical?: string;
+        status?: string;
+        payment_status?: string;
+        agency_id?: string;
+        country?: string;
+        destination?: string;
+        date_from?: string;
+        date_to?: string;
+        travel_date_from?: string;
+        travel_date_to?: string;
+        search?: string;
+        sort_by?: string;
+        sort_dir?: 'asc' | 'desc';
+        page?: number;
+        page_size?: number;
+      }) => {
+        return this.request<StandardResponse<AdminBookingListResponse>>('/api/v1/admin/bookings', {
+          method: 'GET',
+          params: params as unknown as Record<string, unknown>,
+        });
+      },
+
+      getAssignmentOptions: () => {
+        return this.request<StandardResponse<AdminBookingAssignmentOptions>>(
+          '/api/v1/admin/bookings/assignment-options',
+          { method: 'GET' }
+        );
+      },
+
+      getById: (bookingId: string) => {
+        return this.request<StandardResponse<AdminBookingDetail>>(`/api/v1/admin/bookings/${bookingId}`, {
+          method: 'GET',
+        });
+      },
+
+      createManual: (payload: AdminManualBookingCreatePayload) => {
+        return this.request<StandardResponse<AdminBookingDetail>>('/api/v1/admin/bookings', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      },
+
+      edit: (bookingId: string, payload: Record<string, unknown>) => {
+        return this.request<StandardResponse<AdminBookingDetail>>(`/api/v1/admin/bookings/${bookingId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+      },
+
+      confirm: (bookingId: string, reason: string) => {
+        return this.request<StandardResponse<AdminBookingDetail>>(`/api/v1/admin/bookings/${bookingId}/confirm`, {
+          method: 'POST',
+          body: JSON.stringify({ reason }),
+        });
+      },
+
+      reject: (bookingId: string, reason: string) => {
+        return this.request<StandardResponse<AdminBookingDetail>>(`/api/v1/admin/bookings/${bookingId}/reject`, {
+          method: 'POST',
+          body: JSON.stringify({ reason }),
+        });
+      },
+
+      hold: (bookingId: string, reason: string) => {
+        return this.request<StandardResponse<AdminBookingDetail>>(`/api/v1/admin/bookings/${bookingId}/hold`, {
+          method: 'POST',
+          body: JSON.stringify({ reason }),
+        });
+      },
+
+      cancel: (bookingId: string, reason: string) => {
+        return this.request<StandardResponse<AdminBookingDetail>>(`/api/v1/admin/bookings/${bookingId}/cancel`, {
+          method: 'POST',
+          body: JSON.stringify({ reason }),
+        });
+      },
+
+      reschedule: (bookingId: string, payload: { start_date: string; end_date?: string; reason: string }) => {
+        return this.request<StandardResponse<AdminBookingDetail>>(`/api/v1/admin/bookings/${bookingId}/reschedule`, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      },
+
+      assign: (
+        bookingId: string,
+        payload: {
+          agency_id?: string | null;
+          assigned_agent_id?: string | null;
+          assigned_guide_id?: string | null;
+          assigned_vehicle_id?: string | null;
+          note?: string;
+        }
+      ) => {
+        return this.request<StandardResponse<AdminBookingDetail>>(`/api/v1/admin/bookings/${bookingId}/assign`, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      },
+
+      addNote: (bookingId: string, note: string) => {
+        return this.request<StandardResponse<AdminBookingDetail>>(`/api/v1/admin/bookings/${bookingId}/notes`, {
+          method: 'POST',
+          body: JSON.stringify({ note }),
+        });
+      },
+
+      presignDocument: (bookingId: string, payload: { file_name: string; mime_type: string; size_bytes: number }) => {
+        return this.request<StandardResponse<{ upload_url: string; key: string; public_url: string; expires_in: number }>>(
+          `/api/v1/admin/bookings/${bookingId}/documents/presign`,
+          { method: 'POST', body: JSON.stringify(payload) }
+        );
+      },
+
+      attachDocument: (
+        bookingId: string,
+        payload: {
+          document_type: string;
+          title: string;
+          document_url?: string;
+          document_path?: string;
+          mime_type?: string;
+          size_bytes?: number;
+          notes?: string;
+        }
+      ) => {
+        return this.request<StandardResponse<AdminBookingDetail>>(`/api/v1/admin/bookings/${bookingId}/documents`, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      },
+
+      resendConfirmation: (bookingId: string, payload: { channel: 'email' | 'sms' | 'both'; recipient?: string }) => {
+        return this.request<StandardResponse<{ booking_id: string; channel: string }>>(
+          `/api/v1/admin/bookings/${bookingId}/resend-confirmation`,
+          { method: 'POST', body: JSON.stringify(payload) }
+        );
+      },
+
+      bulkAction: (payload: {
+        booking_ids: string[];
+        action: 'confirm' | 'hold' | 'cancel' | 'reject' | 'mark_ticketed' | 'assign_agency';
+        reason: string;
+        agency_id?: string;
+      }) => {
+        return this.request<StandardResponse<{ updated_count: number; updated_ids: string[]; failed_ids: string[] }>>(
+          '/api/v1/admin/bookings/bulk',
+          { method: 'POST', body: JSON.stringify(payload) }
+        );
+      },
+
+      downloadInvoicePdf: (bookingId: string) => {
+        return this.requestBlob(`/api/v1/admin/bookings/${bookingId}/invoice.pdf`, { method: 'GET' });
+      },
+
+      downloadVoucherPdf: (bookingId: string) => {
+        return this.requestBlob(`/api/v1/admin/bookings/${bookingId}/voucher.pdf`, { method: 'GET' });
+      },
+    },
+
+    tours: {
+      list: (params?: { search?: string; status?: string; category?: string; destination?: string }) => {
+        return this.request<StandardResponse<AdminTourItem[]>>('/api/v1/admin/tours', {
+          method: 'GET',
+          params: params as unknown as Record<string, unknown>,
+        });
+      },
+      getById: (tourId: string) => {
+        return this.request<StandardResponse<AdminTourItem>>(`/api/v1/admin/tours/${tourId}`, { method: 'GET' });
+      },
+      create: (payload: Record<string, unknown>) => {
+        return this.request<StandardResponse<AdminTourItem>>('/api/v1/admin/tours', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      },
+      update: (tourId: string, payload: Record<string, unknown>) => {
+        return this.request<StandardResponse<AdminTourItem>>(`/api/v1/admin/tours/${tourId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+      },
+      delete: (tourId: string) => {
+        return this.request<StandardResponse<{ id: string }>>(`/api/v1/admin/tours/${tourId}`, { method: 'DELETE' });
+      },
+      duplicate: (tourId: string) => {
+        return this.request<StandardResponse<AdminTourItem>>(`/api/v1/admin/tours/${tourId}/duplicate`, {
+          method: 'POST',
+        });
+      },
+      publish: (tourId: string, is_published: boolean) => {
+        return this.request<StandardResponse<AdminTourItem>>(`/api/v1/admin/tours/${tourId}/publish`, {
+          method: 'PATCH',
+          body: JSON.stringify({ is_published }),
+        });
+      },
+      getItinerary: (tourId: string) => {
+        return this.request<StandardResponse<AdminTourItineraryDay[]>>(`/api/v1/admin/tours/${tourId}/itinerary`, {
+          method: 'GET',
+        });
+      },
+      saveItinerary: (tourId: string, days: AdminTourItineraryDay[], replace_existing = true) => {
+        return this.request<StandardResponse<AdminTourItineraryDay[]>>(`/api/v1/admin/tours/${tourId}/itinerary`, {
+          method: 'POST',
+          body: JSON.stringify({ days, replace_existing }),
+        });
+      },
+      getDepartures: (tourId: string) => {
+        return this.request<StandardResponse<AdminTourDeparture[]>>(`/api/v1/admin/tours/${tourId}/departures`, {
+          method: 'GET',
+        });
+      },
+      upsertDeparture: (tourId: string, payload: Record<string, unknown>) => {
+        return this.request<StandardResponse<AdminTourDeparture>>(`/api/v1/admin/tours/${tourId}/departures`, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      },
+      getParticipants: (tourId: string) => {
+        return this.request<StandardResponse<AdminTourParticipantsResponse>>(
+          `/api/v1/admin/tours/${tourId}/participants`,
+          { method: 'GET' }
+        );
+      },
+      assignBookingResources: (
+        bookingId: string,
+        payload: { guide_id?: string | null; vehicle_id?: string | null; departure_id?: string | null; note?: string }
+      ) => {
+        return this.request<StandardResponse<Record<string, unknown>>>(
+          `/api/v1/admin/tours/bookings/${bookingId}/assign`,
+          { method: 'POST', body: JSON.stringify(payload) }
+        );
+      },
+      downloadItineraryPdf: (tourId: string) => {
+        return this.requestBlob(`/api/v1/admin/tours/${tourId}/itinerary.pdf`, { method: 'GET' });
+      },
+      getAnalytics: () => {
+        return this.request<StandardResponse<AdminTourAnalytics>>('/api/v1/admin/tours/analytics', { method: 'GET' });
+      },
+    },
+
+    vehicles: {
+      list: (params?: { vehicle_type?: string; status?: string; search?: string }) => {
+        return this.request<StandardResponse<AdminFleetVehicle[]>>('/api/v1/admin/vehicles', {
+          method: 'GET',
+          params: params as unknown as Record<string, unknown>,
+        });
+      },
+      create: (payload: Record<string, unknown>) => {
+        return this.request<StandardResponse<AdminFleetVehicle>>('/api/v1/admin/vehicles', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      },
+      update: (vehicleId: string, payload: Record<string, unknown>) => {
+        return this.request<StandardResponse<AdminFleetVehicle>>(`/api/v1/admin/vehicles/${vehicleId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+      },
+      delete: (vehicleId: string) => {
+        return this.request<StandardResponse<{ id: string }>>(`/api/v1/admin/vehicles/${vehicleId}`, {
+          method: 'DELETE',
+        });
+      },
+      getDocuments: (vehicleId: string) => {
+        return this.request<
+          StandardResponse<{
+            vehicle_id: string;
+            documents: AdminVehicleDocument[];
+            expiry_alerts: AdminVehicleDocument[];
+          }>
+        >(`/api/v1/admin/vehicles/${vehicleId}/documents`, { method: 'GET' });
+      },
+      addDocument: (vehicleId: string, payload: Record<string, unknown>) => {
+        return this.request<StandardResponse<AdminVehicleDocument>>(`/api/v1/admin/vehicles/${vehicleId}/documents`, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      },
+      getAvailability: (vehicleId: string, params?: { start_at?: string; end_at?: string }) => {
+        return this.request<
+          StandardResponse<{
+            vehicle_id: string;
+            vehicle_status: string;
+            is_available: boolean;
+            conflicts: Array<Record<string, unknown>>;
+            slots: Array<Record<string, unknown>>;
+          }>
+        >(`/api/v1/admin/vehicles/${vehicleId}/availability`, {
+          method: 'GET',
+          params: params as unknown as Record<string, unknown>,
+        });
+      },
+      setAvailability: (vehicleId: string, payload: Record<string, unknown>) => {
+        return this.request<StandardResponse<Record<string, unknown>>>(
+          `/api/v1/admin/vehicles/${vehicleId}/availability`,
+          { method: 'PUT', body: JSON.stringify(payload) }
+        );
+      },
+      listBookings: (params?: { service_mode?: string; status?: string }) => {
+        return this.request<StandardResponse<AdminVehicleBooking[]>>('/api/v1/admin/vehicles/bookings', {
+          method: 'GET',
+          params: params as unknown as Record<string, unknown>,
+        });
+      },
+      createBooking: (payload: Record<string, unknown>) => {
+        return this.request<StandardResponse<AdminVehicleBooking>>('/api/v1/admin/vehicles/bookings', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      },
+      getPricing: () => {
+        return this.request<StandardResponse<AdminVehiclePricingRule[]>>('/api/v1/admin/vehicles/pricing', {
+          method: 'GET',
+        });
+      },
+      updatePricing: (rules: AdminVehiclePricingRule[]) => {
+        return this.request<StandardResponse<AdminVehiclePricingRule[]>>('/api/v1/admin/vehicles/pricing', {
+          method: 'PUT',
+          body: JSON.stringify({ rules }),
+        });
+      },
+      listMaintenance: (vehicleId: string) => {
+        return this.request<StandardResponse<AdminVehicleMaintenanceLog[]>>(
+          `/api/v1/admin/vehicles/${vehicleId}/maintenance`,
+          { method: 'GET' }
+        );
+      },
+      createMaintenance: (vehicleId: string, payload: Record<string, unknown>) => {
+        return this.request<StandardResponse<AdminVehicleMaintenanceLog>>(
+          `/api/v1/admin/vehicles/${vehicleId}/maintenance`,
+          { method: 'POST', body: JSON.stringify(payload) }
+        );
+      },
+      getLiveTelemetry: (vehicleId?: string) => {
+        return this.request<
+          StandardResponse<{
+            ws_path: string;
+            total_vehicles: number;
+            sos_alerts: AdminFleetVehicle[];
+            geofence_alerts: AdminFleetVehicle[];
+            vehicles: AdminFleetVehicle[];
+          }>
+        >('/api/v1/admin/vehicles/live-telemetry', {
+          method: 'GET',
+          params: vehicleId ? { vehicle_id: vehicleId } : undefined,
+        });
+      },
+      sendTelemetryPing: (vehicleId: string, payload: Record<string, unknown>) => {
+        return this.request<StandardResponse<Record<string, unknown>>>(
+          `/api/v1/admin/vehicles/${vehicleId}/telemetry`,
+          { method: 'POST', body: JSON.stringify(payload) }
+        );
+      },
+    },
+
+    drivers: {
+      list: (params?: { search?: string; status?: string }) => {
+        return this.request<StandardResponse<AdminFleetDriver[]>>('/api/v1/admin/drivers', {
+          method: 'GET',
+          params: params as unknown as Record<string, unknown>,
+        });
+      },
+      create: (payload: Record<string, unknown>) => {
+        return this.request<StandardResponse<AdminFleetDriver>>('/api/v1/admin/drivers', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      },
+      update: (driverId: string, payload: Record<string, unknown>) => {
+        return this.request<StandardResponse<AdminFleetDriver>>(`/api/v1/admin/drivers/${driverId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
       },
     },
   };

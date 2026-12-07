@@ -27,59 +27,249 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const ALL_PERMISSIONS: AdminPermission[] = [
   'users.view',
-  'users.manage',
+  'users.create',
+  'users.edit',
+  'users.delete',
+  'users.ban',
+  'users.suspend',
+  'users.verify_kyc',
   'agencies.view',
-  'agencies.manage',
+  'agencies.create',
+  'agencies.edit',
+  'agencies.delete',
+  'agencies.verify',
+  'agencies.suspend',
+  'agencies.reject',
+  'agencies.reactivate',
   'agencies.kyc_review',
   'hotels.view',
-  'hotels.manage',
+  'hotels.create',
+  'hotels.edit',
+  'hotels.delete',
+  'hotels.verify',
+  'hotels.suspend',
+  'hotels.activate',
+  'hotels.pricing',
+  'flights.view',
+  'flights.create',
+  'flights.edit',
+  'flights.delete',
+  'flights.manage',
+  'tours.view',
+  'tours.create',
+  'tours.edit',
+  'tours.delete',
+  'tours.manage',
+  'vehicles.view',
+  'vehicles.create',
+  'vehicles.edit',
+  'vehicles.delete',
+  'vehicles.manage',
+  'marketplace.view',
+  'marketplace.create',
+  'marketplace.edit',
+  'marketplace.delete',
+  'marketplace.verify',
   'bookings.view',
-  'bookings.manage',
+  'bookings.create',
+  'bookings.edit',
+  'bookings.delete',
+  'bookings.modify',
+  'bookings.cancel',
+  'destinations.view',
+  'destinations.create',
+  'destinations.edit',
+  'destinations.delete',
+  'destinations.manage',
+  'marketing.view',
+  'marketing.create',
+  'marketing.edit',
+  'marketing.delete',
+  'marketing.campaigns',
+  'coupons.view',
+  'coupons.create',
+  'coupons.edit',
+  'coupons.delete',
+  'coupons.manage',
+  'campaigns.view',
+  'campaigns.manage',
+  'ads.manage',
+  'reviews.view',
+  'reviews.create',
+  'reviews.edit',
+  'reviews.delete',
+  'reviews.moderate',
+  'support.view',
+  'support.create',
+  'support.edit',
+  'support.delete',
+  'support.manage',
+  'notifications.send',
   'payments.view',
+  'payments.create',
+  'payments.edit',
+  'payments.delete',
   'payments.reconcile',
+  'payments.settle',
   'refunds.view',
+  'refunds.create',
+  'refunds.edit',
+  'refunds.delete',
   'refunds.approve',
   'refunds.reject',
+  'refunds.hold',
+  'commissions.view',
+  'commissions.create',
+  'commissions.edit',
+  'commissions.delete',
+  'commissions.update',
+  'commissions.payout',
   'monitoring.view',
+  'monitoring.create',
+  'monitoring.edit',
+  'monitoring.delete',
   'monitoring.circuit_break',
+  'fraud.view',
+  'fraud.manage',
+  'reports.view',
+  'reports.create',
+  'reports.edit',
+  'reports.delete',
+  'reports.export',
   'audit.view',
+  'audit.create',
+  'audit.edit',
+  'audit.delete',
+  'settings.view',
+  'settings.create',
+  'settings.edit',
+  'settings.delete',
+  'settings.manage',
+  'rbac.view',
+  'rbac.create',
+  'rbac.edit',
+  'rbac.delete',
   'rbac.manage',
 ];
 
 const ROLE_PERMISSIONS_MAP: Record<AdminRole, AdminPermission[]> = {
   super_admin: ALL_PERMISSIONS,
+  main_admin: ALL_PERMISSIONS.filter((p) => !p.startsWith('rbac.') && p !== 'settings.manage'),
   ops_admin: [
+    'users.view', 'users.verify_kyc', 'users.suspend',
+    'agencies.view', 'agencies.create', 'agencies.edit', 'agencies.verify', 'agencies.suspend', 'agencies.reject', 'agencies.reactivate',
+    'hotels.view', 'hotels.verify', 'hotels.suspend', 'hotels.activate',
+    'tours.view', 'tours.manage',
+    'vehicles.view', 'vehicles.manage',
+    'bookings.view', 'bookings.edit', 'bookings.modify', 'bookings.cancel',
+    'refunds.view', 'refunds.hold',
+    'support.view', 'support.manage',
+    'monitoring.view', 'audit.view',
+  ],
+  booking_admin: [
+    'users.view', 'agencies.view', 'hotels.view',
+    'bookings.view', 'bookings.edit', 'bookings.modify', 'bookings.cancel',
+    'refunds.view', 'monitoring.view', 'audit.view',
+  ],
+  flight_admin: [
+    'users.view', 'agencies.view',
+    'flights.view', 'flights.create', 'flights.edit', 'flights.delete', 'flights.manage',
+    'bookings.view', 'monitoring.view', 'audit.view',
+  ],
+  hotel_admin: [
+    'users.view', 'agencies.view',
+    'hotels.view', 'hotels.create', 'hotels.edit', 'hotels.delete', 'hotels.verify', 'hotels.suspend', 'hotels.activate', 'hotels.pricing',
+    'bookings.view', 'audit.view',
+  ],
+  tour_admin: [
+    'users.view', 'agencies.view',
+    'tours.view', 'tours.create', 'tours.edit', 'tours.delete', 'tours.manage',
+    'vehicles.view', 'vehicles.manage',
+    'bookings.view', 'audit.view',
+  ],
+  agency_admin: [
     'users.view',
-    'agencies.view',
-    'agencies.kyc_review',
+    'agencies.view', 'agencies.create', 'agencies.edit', 'agencies.delete', 'agencies.verify', 'agencies.suspend', 'agencies.reject', 'agencies.reactivate',
     'hotels.view',
-    'hotels.manage',
-    'bookings.view',
-    'bookings.manage',
-    'monitoring.view',
+    'marketplace.view', 'marketplace.create', 'marketplace.edit', 'marketplace.delete', 'marketplace.verify',
+    'bookings.view', 'commissions.view',
     'audit.view',
   ],
   finance_admin: [
-    'agencies.view',
-    'bookings.view',
-    'payments.view',
-    'payments.reconcile',
-    'refunds.view',
-    'refunds.approve',
-    'refunds.reject',
-    'audit.view',
+    'users.view', 'agencies.view', 'hotels.view', 'bookings.view',
+    'refunds.view', 'refunds.approve', 'refunds.reject', 'refunds.hold',
+    'payments.view', 'payments.reconcile', 'payments.settle',
+    'commissions.view', 'commissions.edit', 'commissions.payout',
+    'reports.view', 'reports.export', 'audit.view',
   ],
-  support_admin: ['users.view', 'agencies.view', 'hotels.view', 'bookings.view', 'refunds.view'],
-  readonly: ['users.view', 'agencies.view', 'hotels.view', 'bookings.view', 'monitoring.view', 'audit.view'],
+  accountant_admin: [
+    'users.view', 'agencies.view', 'hotels.view', 'bookings.view',
+    'payments.view',
+    'commissions.view', 'commissions.edit', 'commissions.payout',
+    'refunds.view',
+    'reports.view', 'reports.export', 'audit.view',
+  ],
+  marketing_admin: [
+    'users.view', 'destinations.view', 'destinations.create', 'destinations.edit', 'destinations.delete', 'destinations.manage',
+    'marketing.view', 'marketing.create', 'marketing.edit', 'marketing.delete', 'marketing.campaigns', 'coupons.view', 'coupons.create', 'coupons.edit', 'coupons.delete', 'coupons.manage', 'campaigns.view', 'campaigns.manage', 'ads.manage',
+    'notifications.send', 'reports.view',
+  ],
+  content_admin: [
+    'destinations.view', 'destinations.create', 'destinations.edit', 'destinations.delete', 'destinations.manage',
+    'reviews.view', 'reviews.create', 'reviews.edit', 'reviews.delete', 'reviews.moderate',
+    'marketing.view', 'hotels.view', 'marketplace.view',
+  ],
+  support_admin: [
+    'users.view', 'users.verify_kyc', 'users.suspend',
+    'agencies.view', 'hotels.view', 'marketplace.view',
+    'bookings.view', 'bookings.edit', 'bookings.modify', 'bookings.cancel',
+    'refunds.view', 'refunds.hold',
+    'reviews.view', 'reviews.moderate',
+    'support.view', 'support.create', 'support.edit', 'support.delete', 'support.manage', 'notifications.send',
+    'monitoring.view', 'audit.view',
+  ],
+  fraud_admin: [
+    'users.view', 'users.suspend',
+    'agencies.view', 'hotels.view', 'marketplace.view',
+    'bookings.view', 'bookings.edit', 'bookings.modify', 'bookings.cancel',
+    'refunds.view', 'refunds.approve', 'refunds.reject', 'refunds.hold',
+    'payments.view',
+    'fraud.view', 'fraud.manage',
+    'monitoring.view', 'audit.view',
+  ],
+  readonly: [
+    'users.view', 'agencies.view', 'hotels.view', 'marketplace.view',
+    'flights.view', 'tours.view',
+    'bookings.view', 'refunds.view', 'payments.view', 'commissions.view',
+    'destinations.view', 'marketing.view', 'reviews.view', 'support.view',
+    'monitoring.view', 'fraud.view', 'reports.view', 'audit.view', 'settings.view',
+  ],
+  custom_role: [],
 };
 
 function mapAdminRole(me: VerifiedAdminMePayload): AdminRole {
   const rawRole = (me.admin_role || me.role || '').toLowerCase();
-  if (rawRole === 'super_admin' || rawRole === 'admin') return 'super_admin';
-  if (rawRole === 'ops_admin' || rawRole === 'agency_manager') return 'ops_admin';
-  if (rawRole === 'finance_admin') return 'finance_admin';
-  if (rawRole === 'support_admin') return 'support_admin';
-  return 'readonly';
+  const roleMap: Record<string, AdminRole> = {
+    super_admin: 'super_admin',
+    admin: 'super_admin',
+    main_admin: 'main_admin',
+    ops_admin: 'ops_admin',
+    agency_manager: 'ops_admin',
+    booking_admin: 'booking_admin',
+    flight_admin: 'flight_admin',
+    hotel_admin: 'hotel_admin',
+    tour_admin: 'tour_admin',
+    agency_admin: 'agency_admin',
+    finance_admin: 'finance_admin',
+    accountant_admin: 'accountant_admin',
+    marketing_admin: 'marketing_admin',
+    content_admin: 'content_admin',
+    support_admin: 'support_admin',
+    fraud_admin: 'fraud_admin',
+    readonly: 'readonly',
+    custom_role: 'custom_role',
+  };
+  return roleMap[rawRole] ?? 'readonly';
 }
 
 function resolveServerPermissions(me: VerifiedAdminMePayload): AdminPermission[] {
@@ -180,6 +370,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     (module: string) => {
       if (!user) return false;
       if (user.role === 'super_admin') return true;
+      if (module === 'dashboard') return true;
+      if (module === 'kyc') {
+        return user.permissions.some((p) => p.startsWith('agencies.') || p === 'users.verify_kyc');
+      }
+      if (module === 'tourism-images') {
+        return user.role === 'ops_admin';
+      }
+      if (module === 'transactions' || module === 'gateways') {
+        return user.permissions.some((p) => p.startsWith('payments.') || p.startsWith('bookings.'));
+      }
+      if (module === 'suppliers') {
+        return user.permissions.some((p) => p.startsWith('monitoring.') || p === 'rbac.manage');
+      }
+      if (module === 'roles') {
+        return user.permissions.includes('rbac.manage');
+      }
+      if (module === 'analytics') {
+        return user.permissions.some((p) => p.startsWith('reports.'));
+      }
+      if (module === 'guides') {
+        return user.permissions.some((p) => p.startsWith('marketplace.'));
+      }
+      if (module === 'cms') {
+        return user.permissions.some((p) => p.startsWith('destinations.'));
+      }
+      if (module === 'fraud') {
+        return user.permissions.some((p) => p.startsWith('fraud.') || p.startsWith('monitoring.'));
+      }
       return user.permissions.some((p) => p.startsWith(`${module}.`));
     },
     [user]

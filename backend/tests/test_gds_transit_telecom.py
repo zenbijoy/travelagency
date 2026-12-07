@@ -125,10 +125,25 @@ async def test_flight_gds_search_and_pnr_booking(client: AsyncClient):
 # ============================================================================
 
 @pytest.mark.asyncio
-async def test_railway_schedule_sync_and_search(client: AsyncClient):
-    """Test Bangladesh Railway timetable sync and intercity search."""
-    # 1. Trigger BR schedule sync
-    sync_resp = await client.post("/api/v1/transit/railway/sync")
+async def test_railway_schedule_sync_and_search(client: AsyncClient, db_session):
+    """Test Bangladesh Railway timetable sync (admin-protected) and intercity search."""
+    from app.models.user import AdminUser
+    from tests.conftest import make_test_jwt
+
+    # 1a. Unauthenticated trigger must be rejected
+    unauth_resp = await client.post("/api/v1/transit/railway/sync")
+    assert unauth_resp.status_code == 401
+
+    # 1b. Admin-authenticated BR schedule sync
+    admin_uid = uuid.uuid4()
+    db_session.add(AdminUser(user_id=admin_uid, role="super_admin", status="active", permissions={}))
+    await db_session.commit()
+    admin_token = make_test_jwt(admin_uid, email="transit-admin@shopnojatra.com", role="admin")
+
+    sync_resp = await client.post(
+        "/api/v1/transit/railway/sync",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
     assert sync_resp.status_code == 200
     sync_json = sync_resp.json()
     assert sync_json["success"] is True

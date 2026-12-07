@@ -75,7 +75,7 @@ async def setup_agencies(db_session: AsyncSession):
     admin_id = uuid.uuid4()
     admin_entry = AdminUser(
         user_id=admin_id,
-        role="admin",
+        role="main_admin",
         status="active",
     )
     db_session.add(admin_entry)

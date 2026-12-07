@@ -5,6 +5,7 @@ Hotel and Accommodation Models.
 import uuid
 from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional
+
 from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
@@ -71,9 +72,13 @@ class HotelRoomAvailability(Base, UUIDMixin):
 
     room_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hotel_rooms.id", ondelete="CASCADE"), nullable=False, index=True)
     available_date: Mapped[date] = mapped_column("date", Date, nullable=False, index=True)
+    check_in_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    check_out_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     available_count: Mapped[int] = mapped_column(Integer, default=1)
+    price: Mapped[Optional[float]] = mapped_column(Numeric(10, 2), nullable=True)
     price_modifier: Mapped[float] = mapped_column(Numeric(5, 2), default=1.0)
     is_blocked: Mapped[bool] = mapped_column(Boolean, default=False)
+    block_type: Mapped[str] = mapped_column(Text, default="blocked", nullable=False)
 
     room: Mapped["HotelRoom"] = relationship("HotelRoom", back_populates="availability_records")
 

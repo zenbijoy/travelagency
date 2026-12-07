@@ -26,6 +26,9 @@ celery_app = Celery(
         "app.tasks.kyc_tasks",
         "app.tasks.travel_automation_tasks",
         "app.tasks.monitoring_tasks",
+        "app.tasks.backup_tasks",
+        "app.tasks.support_tasks",
+        "app.tasks.report_tasks",
     ],
 )
 
@@ -128,10 +131,28 @@ celery_app.conf.update(
             "schedule": crontab(minute="*/1"),
             "options": {"queue": "default"},
         },
+        # 16. Encrypted PostgreSQL backup to Cloudflare R2 (daily at 02:15 UTC)
+        "daily-encrypted-postgresql-backup": {
+            "task": "backup_database_task",
+            "schedule": crontab(hour=2, minute=15),
+            "options": {"queue": "default"},
+        },
         # 15. Personalized Automatic Travel Notifications Sweep (hourly at :20)
         "dispatch-automatic-personalized-notifications-hourly": {
             "task": "dispatch_automatic_notifications_task",
             "schedule": crontab(minute=20),
+            "options": {"queue": "default"},
+        },
+        # 17. Support Ticket SLA Timer Watchdog (every 5 minutes)
+        "support-sla-timer-sweep-every-5-mins": {
+            "task": "check_support_sla_timers_task",
+            "schedule": crontab(minute="*/5"),
+            "options": {"queue": "default"},
+        },
+        # 18. Scheduled Analytics Email Reports Sweep (hourly at :05)
+        "dispatch-scheduled-analytics-reports-hourly": {
+            "task": "dispatch_scheduled_reports_task",
+            "schedule": crontab(minute=5),
             "options": {"queue": "default"},
         },
     },

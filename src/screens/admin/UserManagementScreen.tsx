@@ -41,6 +41,7 @@ import {
   AdminUser,
 } from "@/types/admin";
 import { supabase } from "@/utils/supabase";
+import { apiClient } from "@/services/apiClient";
 import { userManagementService } from "@/services/adminService";
 import {
   executeAdminCommand,
@@ -175,6 +176,89 @@ export const UserManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
   const [activeDocSide, setActiveDocSide] = useState<"front" | "back">("front");
   const [signedKycDocUrl, setSignedKycDocUrl] = useState<string | null>(null);
   const [loadingKycDoc, setLoadingKycDoc] = useState<boolean>(false);
+  const [userRiskProfile, setUserRiskProfile] = useState<{
+    risk_score: number;
+    risk_level: string;
+    grade: string;
+    badge_label: string;
+  } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    if (!selectedUser?.id) {
+      setUserRiskProfile(null);
+      return;
+    }
+    (async () => {
+      try {
+        const res = await apiClient.get<{ success?: boolean; data?: any }>(
+          `/admin/fraud/users/${selectedUser.id}/score`
+        );
+        if (active && res?.data?.badge_label) {
+          setUserRiskProfile(res.data);
+          return;
+        }
+      } catch {
+        // Fallback to direct Supabase fraud_detection_logs & suspicious_activities computation
+      }
+      try {
+        const [logsRes, actRes] = await Promise.all([
+          supabase
+            .from("fraud_detection_logs")
+            .select("fraud_score")
+            .eq("entity_id", selectedUser.id)
+            .order("created_at", { ascending: false })
+            .limit(10),
+          supabase
+            .from("suspicious_activities")
+            .select("severity")
+            .eq("user_id", selectedUser.id)
+            .limit(10),
+        ]);
+        const scores = (logsRes.data || []).map((l: any) => Number(l.fraud_score || 0));
+        const actBoost = (actRes.data || []).reduce(
+          (sum: number, a: any) =>
+            sum + (a.severity === "critical" ? 30 : a.severity === "high" ? 20 : a.severity === "medium" ? 10 : 5),
+          0
+        );
+        const computedScore = Math.min(
+          100,
+          scores.length > 0 ? Math.round(Math.max(...scores) * 0.7 + actBoost * 0.3) : actBoost
+        );
+        const level =
+          computedScore >= 75
+            ? "critical"
+            : computedScore >= 50
+            ? "high"
+            : computedScore >= 25
+            ? "medium"
+            : "low";
+        const grade =
+          computedScore < 15
+            ? "GRADE A"
+            : computedScore < 30
+            ? "GRADE B"
+            : computedScore < 50
+            ? "GRADE C"
+            : computedScore < 75
+            ? "GRADE D"
+            : "GRADE F";
+        if (active) {
+          setUserRiskProfile({
+            risk_score: computedScore,
+            risk_level: level,
+            grade,
+            badge_label: `${level.toUpperCase()} RISK (${grade})`,
+          });
+        }
+      } catch {
+        if (active) setUserRiskProfile(null);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [selectedUser?.id]);
 
   useEffect(() => {
     let active = true;
@@ -1313,8 +1397,30 @@ export const UserManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
 
                 <View style={styles.metaRow}>
                   <Text style={styles.metaLabel}>Risk & Fraud Evaluation</Text>
-                  <View style={styles.riskScoreBadge}>
-                    <Text style={styles.riskScoreText}>LOW RISK (GRADE A)</Text>
+                  <View
+                    style={[
+                      styles.riskScoreBadge,
+                      userRiskProfile?.risk_level === "critical" || userRiskProfile?.risk_level === "high"
+                        ? { backgroundColor: "#7f1d1d" }
+                        : userRiskProfile?.risk_level === "medium"
+                        ? { backgroundColor: "#78350f" }
+                        : undefined,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.riskScoreText,
+                        userRiskProfile?.risk_level === "critical" || userRiskProfile?.risk_level === "high"
+                          ? { color: "#fca5a5" }
+                          : userRiskProfile?.risk_level === "medium"
+                          ? { color: "#fcd34d" }
+                          : undefined,
+                      ]}
+                    >
+                      {userRiskProfile
+                        ? `${userRiskProfile.badge_label} • ${userRiskProfile.risk_score}/100`
+                        : "CALCULATING..."}
+                    </Text>
                   </View>
                 </View>
 

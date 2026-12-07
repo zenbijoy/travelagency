@@ -14,6 +14,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 import httpx
+import psutil
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -175,15 +176,53 @@ async def run_system_watchdog_sweep(
                 )
                 if inc:
                     incidents_triggered.append(str(inc.id))
-        except Exception:
-            pass
+        except Exception as dlq_error:
+            logger.exception("Could not read the notification dead-letter queue.")
+            checks.append({
+                "name": "notification_dlq",
+                "status": "unavailable",
+                "healthy": False,
+                "error": type(dlq_error).__name__,
+            })
 
-        # 5. Disk saturation check (>90%)
+        # 5. CPU, memory, and disk saturation checks (>90%).
         try:
+            def read_host_resources() -> Dict[str, float]:
+                return {
+                    "cpu_percent": psutil.cpu_percent(interval=0.1),
+                    "memory_percent": psutil.virtual_memory().percent,
+                    "disk_percent": psutil.disk_usage(os.getcwd()).percent,
+                }
+
+            resources = await asyncio.to_thread(read_host_resources)
+            for resource_name in ("cpu", "memory"):
+                used_percent = round(resources[f"{resource_name}_percent"], 2)
+                healthy = used_percent < 90.0
+                checks.append({
+                    "name": resource_name,
+                    "used_percent": used_percent,
+                    "healthy": healthy,
+                })
+                if not healthy and raise_alerts:
+                    await incident_alert_service.report_incident(
+                        title=f"High {resource_name.title()} Usage Alert",
+                        message=f"Host {resource_name} utilization is at {used_percent}%.",
+                        severity="warning",
+                        source="watchdog",
+                        service_name="host_infra",
+                        db=session if not owns_session else None,
+                    )
+
             usage = shutil.disk_usage(os.getcwd())
-            used_pct = round((usage.used / max(1, usage.total)) * 100.0, 2)
+            used_pct = round(resources["disk_percent"], 2)
             disk_ok = used_pct < 90.0
-            checks.append({"name": "disk_space", "used_percent": used_pct, "healthy": disk_ok})
+            checks.append({
+                "name": "disk_space",
+                "used_percent": used_pct,
+                "used_bytes": usage.used,
+                "total_bytes": usage.total,
+                "healthy": disk_ok,
+            })
             if not disk_ok and raise_alerts:
                 inc = await incident_alert_service.report_incident(
                     title="High Disk Usage Alert (>90%)",
@@ -195,8 +234,14 @@ async def run_system_watchdog_sweep(
                 )
                 if inc:
                     incidents_triggered.append(str(inc.id))
-        except Exception:
-            pass
+        except Exception as resource_error:
+            logger.exception("Could not collect host resource metrics.")
+            checks.append({
+                "name": "host_resources",
+                "status": "unavailable",
+                "healthy": False,
+                "error": type(resource_error).__name__,
+            })
 
         overall_healthy = all(c.get("healthy", True) for c in checks)
         return {

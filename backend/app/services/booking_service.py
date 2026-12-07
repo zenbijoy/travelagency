@@ -529,6 +529,14 @@ class BookingService:
 
         await booking_repo.add(booking)
 
+        # Automated Fraud Risk Scoring (High-risk bookings -> Manual Review / On Hold, never auto-cancelled)
+        try:
+            from app.services.fraud_engine import FraudEngine
+
+            await FraudEngine.evaluate_booking(db=db, booking=booking)
+        except Exception as fraud_err:
+            logger.warning(f"FraudEngine evaluation skipped during quote booking creation: {fraud_err}")
+
         try:
             from app.notifications.events.booking import BookingCreatedEvent
             from app.notifications.outbox.publisher import OutboxPublisher
@@ -749,6 +757,14 @@ class BookingService:
         )
 
         await booking_repo.add(booking)
+
+        # Automated Fraud Risk Scoring (High-risk bookings -> Manual Review / On Hold, never auto-cancelled)
+        try:
+            from app.services.fraud_engine import FraudEngine
+
+            await FraudEngine.evaluate_booking(db=db, booking=booking)
+        except Exception as fraud_err:
+            logger.warning(f"FraudEngine evaluation skipped during booking creation: {fraud_err}")
 
         # Stage domain event into transactional outbox
         try:

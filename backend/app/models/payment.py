@@ -23,7 +23,7 @@ class Payment(Base, TimestampMixin, UUIDMixin):
     original_amount: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
     fee: Mapped[float] = mapped_column(Numeric(12, 2), default=0.0)
     currency: Mapped[str] = mapped_column(Text, default="BDT")
-    method: Mapped[str] = mapped_column(Text, nullable=False)  # bkash, nagad, rocket, stripe, card, wallet
+    method: Mapped[str] = mapped_column(Text, nullable=False)  # bkash, nagad, rocket, stripe, card, wallet, cash, bank_transfer, mobile_banking
     phone: Mapped[Optional[str]] = mapped_column(Text)
     email: Mapped[Optional[str]] = mapped_column(Text)
     reference: Mapped[Optional[str]] = mapped_column(Text)
@@ -32,6 +32,17 @@ class Payment(Base, TimestampMixin, UUIDMixin):
     gateway_response: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
     error_message: Mapped[Optional[str]] = mapped_column(Text)
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+    # Manual payment fields
+    manual_payment_type: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # cash, bank_transfer, mobile_banking, installment, partial, advance
+    installment_number: Mapped[Optional[int]] = mapped_column(nullable=True)
+    total_installments: Mapped[Optional[int]] = mapped_column(nullable=True)
+    parent_payment_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("payments.id", ondelete="SET NULL"), nullable=True)
+    recorded_by: Mapped[Optional[uuid.UUID]] = mapped_column(nullable=True)
+    receipt_number: Mapped[Optional[str]] = mapped_column(Text, unique=True, nullable=True, index=True)
+    receipt_generated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    retry_count: Mapped[int] = mapped_column(default=0)
+    last_retry_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class PaymentTransaction(Base, TimestampMixin, UUIDMixin):

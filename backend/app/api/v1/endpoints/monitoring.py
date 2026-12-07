@@ -11,11 +11,11 @@ Provides:
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import hmac
 import logging
-from typing import Any, Dict, List, Optional
 import uuid
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, Query, Request
 from pydantic import BaseModel, Field
@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_db, require_admin, require_admin_permission
 from app.core.config import settings
 from app.core.exceptions import NotFoundError, PermissionDeniedError
+from app.core.metrics import collect_runtime_metrics
 from app.core.rate_limit import limiter
 from app.models.admin_ops import SystemIncident
 from app.schemas.common import StandardResponse
@@ -97,12 +98,22 @@ async def get_system_overview(
             )
         )
     ).scalar_one() or 0
+    runtime_metrics = await collect_runtime_metrics()
+    runtime_metrics["celery"]["dead_letter_count"] = next(
+        (
+            int(check.get("unresolved_count", 0))
+            for check in watchdog_report.get("checks", [])
+            if check.get("name") == "notification_dlq"
+        ),
+        0,
+    )
 
     return StandardResponse(
         success=True,
         message="Production system overview retrieved",
         data={
             **watchdog_report,
+            "runtime_metrics": runtime_metrics,
             "open_incidents": int(open_count),
             "critical_open_incidents": int(critical_open),
             "system_snapshot": incident_alert_service.collect_system_snapshot(),

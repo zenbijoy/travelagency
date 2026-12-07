@@ -1529,3 +1529,636 @@ export interface SyncAutomaticRemindersResultApi {
   outbox_staged_count: number;
   message: string;
 }
+
+// ---------------- ADMIN BOOKING OPERATIONS ----------------
+export type AdminBookingVertical =
+  | 'flight'
+  | 'hotel'
+  | 'tour'
+  | 'package'
+  | 'bus'
+  | 'train'
+  | 'launch'
+  | 'guide'
+  | 'vehicle'
+  | 'car'
+  | 'insurance'
+  | 'visa';
+
+export type AdminBookingStatus =
+  | 'draft'
+  | 'pending'
+  | 'awaiting_payment'
+  | 'payment_pending'
+  | 'payment_processing'
+  | 'paid'
+  | 'processing'
+  | 'confirmed'
+  | 'ticketed'
+  | 'completed'
+  | 'cancellation_requested'
+  | 'cancelled'
+  | 'refund_requested'
+  | 'partially_refunded'
+  | 'refunded'
+  | 'failed'
+  | 'on_hold';
+
+export interface AdminBookingSummary {
+  id: string;
+  booking_reference: string;
+  product_type: string;
+  status: string;
+  flow_step: string;
+  origin_city?: string | null;
+  destination_city: string;
+  destination_country?: string | null;
+  start_date?: string | null;
+  end_date?: string | null;
+  number_of_guests: number;
+  total_price: number;
+  discount_amount: number;
+  tax_amount: number;
+  service_fee: number;
+  commission_amount: number;
+  final_price: number;
+  currency: string;
+  payment_status: string;
+  payment_method?: string | null;
+  customer_id: string;
+  customer_name: string;
+  customer_email: string;
+  customer_phone: string;
+  agency_id?: string | null;
+  agency_name?: string | null;
+  assigned_agent_id?: string | null;
+  assigned_guide_id?: string | null;
+  assigned_guide_name?: string | null;
+  assigned_vehicle_id?: string | null;
+  assigned_vehicle_label?: string | null;
+  items_count: number;
+  passengers_count: number;
+  created_at: string;
+  updated_at: string;
+  confirmed_at?: string | null;
+  cancelled_at?: string | null;
+  completed_at?: string | null;
+}
+
+export interface AdminBookingDetail extends AdminBookingSummary {
+  notes?: string | null;
+  special_requests?: string | null;
+  cancellation_policy: Record<string, unknown>;
+  booking_metadata: Record<string, unknown>;
+  rejected_at?: string | null;
+  held_at?: string | null;
+  rescheduled_at?: string | null;
+  assigned_agent_name?: string | null;
+  items: Array<{
+    id: string;
+    product_id?: string | null;
+    product_type: string;
+    product_name: string;
+    description?: string | null;
+    quantity: number;
+    unit_price: number;
+    line_total: number;
+    metadata: Record<string, unknown>;
+  }>;
+  passengers: Array<{
+    id: string;
+    first_name: string;
+    last_name: string;
+    email?: string | null;
+    phone?: string | null;
+    passenger_type: string;
+    passport_number?: string | null;
+    seat_preference?: string | null;
+  }>;
+  payments: Array<{
+    id: string;
+    payment_method: string;
+    payment_status: string;
+    amount: number;
+    currency: string;
+    transaction_id?: string | null;
+    payment_gateway?: string | null;
+    processed_at?: string | null;
+    created_at: string;
+  }>;
+  documents: Array<{
+    id: string;
+    document_type: string;
+    title: string;
+    document_url?: string | null;
+    document_path?: string | null;
+    mime_type?: string | null;
+    size_bytes?: number | null;
+    notes?: string | null;
+    created_at: string;
+  }>;
+  tickets: Array<{
+    id: string;
+    passenger_name: string;
+    service_type: string;
+    seat?: string | null;
+    status: string;
+    valid_from: string;
+    valid_to: string;
+  }>;
+  timeline: Array<{
+    id: string;
+    type: string;
+    actor_id?: string | null;
+    payload: Record<string, unknown>;
+    created_at: string;
+  }>;
+  saga_execution?: {
+    id: string;
+    current_step: string;
+    step_states: Record<string, unknown>;
+    error_details?: string | null;
+    updated_at: string;
+  } | null;
+}
+
+export interface AdminBookingListResponse {
+  items: AdminBookingSummary[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  has_next: boolean;
+  has_prev: boolean;
+  summary: {
+    total: number;
+    confirmed: number;
+    pending: number;
+    cancelled: number;
+    refunded: number;
+    total_gmv_bdt: number;
+  };
+}
+
+export interface AdminBookingAssignmentOptions {
+  agencies: Array<{ id: string; name: string; status: string }>;
+  agents: Array<{ id: string; name: string; role: string }>;
+  guides: Array<{ id: string; name: string; destination: string; verified: string }>;
+  vehicles: Array<{ id: string; label: string; mode: string; verified: boolean }>;
+}
+
+export interface AdminManualBookingCreatePayload {
+  customer_name: string;
+  customer_email?: string;
+  customer_phone?: string;
+  product_type: string;
+  status?: string;
+  origin_city?: string;
+  destination_city: string;
+  destination_country?: string;
+  start_date?: string;
+  end_date?: string;
+  number_of_guests: number;
+  total_price: number;
+  discount_amount?: number;
+  tax_amount?: number;
+  service_fee?: number;
+  commission_amount?: number;
+  currency?: string;
+  agency_id?: string;
+  assigned_agent_id?: string;
+  assigned_guide_id?: string;
+  assigned_vehicle_id?: string;
+  payment_method?: string;
+  payment_status?: string;
+  notes?: string;
+  special_requests?: string;
+  passengers?: Array<{
+    first_name: string;
+    last_name: string;
+    email?: string;
+    phone?: string;
+    passenger_type?: 'adult' | 'child' | 'infant';
+    passport_number?: string;
+    seat_preference?: string;
+  }>;
+}
+
+// ---------------- ADMIN COMMISSIONS & AGENCY 360 ----------------
+export type CommissionRuleScope = 'global' | 'agency' | 'service' | 'destination' | 'seasonal' | 'promotional';
+export type CommissionMode = 'percentage' | 'fixed';
+
+export interface AdminCommissionRule {
+  id: string;
+  name: string;
+  rule_scope: CommissionRuleScope;
+  agency_id?: string | null;
+  agency_name?: string | null;
+  service_type?: string | null;
+  destination?: string | null;
+  season_tag?: string | null;
+  promo_code?: string | null;
+  commission_mode: CommissionMode;
+  percentage_rate: number;
+  fixed_amount_paisa: number;
+  fixed_amount_bdt: number;
+  min_commission_paisa: number;
+  min_commission_bdt: number;
+  max_commission_paisa?: number | null;
+  max_commission_bdt?: number | null;
+  priority: number;
+  effective_from?: string | null;
+  effective_until?: string | null;
+  is_active: boolean;
+  version: number;
+  notes?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminCommissionRuleVersion {
+  id: string;
+  rule_id: string;
+  version: number;
+  snapshot: Record<string, unknown>;
+  change_reason?: string | null;
+  changed_by?: string | null;
+  created_at: string;
+}
+
+export interface AdminCommissionReport {
+  summary: {
+    total_earned_bdt: number;
+    available_bdt: number;
+    pending_bdt: number;
+    paid_bdt: number;
+    reversed_bdt: number;
+    total_records: number;
+  };
+  by_agency: Array<{
+    agency_id: string;
+    agency_name: string;
+    total_commission_bdt: number;
+    credited_bdt: number;
+    paid_out_bdt: number;
+    pending_bdt: number;
+    reversed_bdt: number;
+    bookings_count: number;
+  }>;
+  by_service: Array<{
+    service_type: string;
+    total_commission_bdt: number;
+    count: number;
+  }>;
+  by_month: Array<{
+    month: string;
+    total_commission_bdt: number;
+    paid_bdt: number;
+    count: number;
+  }>;
+}
+
+export interface AdminAgencyWalletStatement {
+  agency: {
+    id: string;
+    name: string;
+    email: string;
+    phone: string;
+    trade_license_number: string;
+    city: string;
+    country: string;
+    street_address: string;
+    branches: Array<Record<string, unknown>>;
+    operating_countries: string[];
+    services_offered: string[];
+    website_url?: string | null;
+    logo_url?: string | null;
+    description?: string | null;
+    tier: 'Platinum' | 'Gold' | 'Silver' | 'Standard';
+    commission_rate: number;
+    status: string;
+    verified_at?: string | null;
+  };
+  staff: Array<{
+    user_id: string;
+    name: string;
+    email: string;
+    role: string;
+    status: string;
+  }>;
+  performance: {
+    total_bookings: number;
+    active_bookings: number;
+    confirmed_bookings: number;
+    cancelled_bookings: number;
+    total_gmv_bdt: number;
+    conversion_rate: number;
+    cancellation_rate: number;
+    rating: number;
+  };
+  wallet: {
+    available_bdt: number;
+    pending_escrow_bdt: number;
+    total_credited_bdt: number;
+    total_paid_out_bdt: number;
+    commission_earned_bdt: number;
+    bank_accounts: Array<{
+      id: string;
+      bank_name: string;
+      branch_name?: string | null;
+      account_number: string;
+      routing_number?: string | null;
+      is_primary: boolean;
+    }>;
+  };
+  statement: Array<{
+    id: string;
+    source: string;
+    direction: 'credit' | 'debit';
+    amount_bdt: number;
+    status: string;
+    reference: string;
+    memo: string;
+    created_at: string;
+  }>;
+  audit_logs: Array<{
+    id: string;
+    action: string;
+    actor_name: string;
+    details: Record<string, unknown>;
+    created_at: string;
+  }>;
+}
+
+// ---------------- ADMIN TOURS & FLEET VEHICLES SCHEMAS ----------------
+export type TourPricingTierType =
+  | 'adult'
+  | 'child'
+  | 'infant'
+  | 'group'
+  | 'private'
+  | 'single_supplement'
+  | 'seasonal';
+
+export interface AdminTourItineraryDay {
+  id?: string;
+  tour_id?: string;
+  day_number: number;
+  title: string;
+  description?: string | null;
+  activities: string[];
+  meals: string[];
+  accommodation?: string | null;
+  transport_mode?: string | null;
+  location_name?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  gallery_urls: string[];
+}
+
+export interface AdminTourDeparture {
+  id: string;
+  tour_id: string;
+  departure_date: string;
+  return_date?: string | null;
+  seat_capacity: number;
+  booked_seats: number;
+  available_seats: number;
+  waitlist_count: number;
+  price_override_bdt?: number | null;
+  status: 'scheduled' | 'open' | 'full' | 'departed' | 'completed' | 'cancelled';
+  guide_id?: string | null;
+  vehicle_id?: string | null;
+  notes?: string | null;
+}
+
+export interface AdminTourPricingTier {
+  id?: string;
+  tour_id?: string;
+  tier_type: TourPricingTierType;
+  label: string;
+  price_bdt: number;
+  min_pax: number;
+  max_pax?: number | null;
+  season_name?: string | null;
+  valid_from?: string | null;
+  valid_until?: string | null;
+  is_active: boolean;
+}
+
+export interface AdminTourInclusionExclusion {
+  id?: string;
+  tour_id?: string;
+  item_type: 'inclusion' | 'exclusion';
+  category: string;
+  title: string;
+  description?: string | null;
+  sort_order: number;
+}
+
+export interface AdminTourItem {
+  id: string;
+  title: string;
+  slug: string;
+  category: string;
+  destination: string;
+  country: string;
+  duration_days: number;
+  duration_nights: number;
+  base_price_bdt: number;
+  currency: string;
+  difficulty: string;
+  min_group_size: number;
+  max_group_size: number;
+  status: 'draft' | 'published' | 'archived';
+  is_published: boolean;
+  featured_image_url?: string | null;
+  gallery_urls: string[];
+  map_waypoints: Array<{ name: string; lat: number; lng: number }>;
+  meeting_point?: string | null;
+  cancellation_policy?: string | null;
+  highlights: string[];
+  description?: string | null;
+  itinerary_days: AdminTourItineraryDay[];
+  departures: AdminTourDeparture[];
+  pricing_tiers: AdminTourPricingTier[];
+  inclusions_exclusions: AdminTourInclusionExclusion[];
+  total_capacity?: number;
+  total_booked?: number;
+  total_waitlist?: number;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface AdminTourAnalytics {
+  total_tours: number;
+  published_tours: number;
+  draft_tours: number;
+  total_departures: number;
+  total_seat_capacity: number;
+  total_booked_seats: number;
+  total_waitlist: number;
+  occupancy_rate_pct: number;
+  total_tour_bookings: number;
+  tour_revenue_bdt: number;
+  top_destinations: Array<{
+    destination: string;
+    packages: number;
+    departures: number;
+    booked_seats: number;
+  }>;
+}
+
+export interface AdminTourParticipantsResponse {
+  tour_id: string;
+  tour_title: string;
+  bookings: Array<{
+    booking_id: string;
+    booking_reference: string;
+    status: string;
+    guests: number;
+    final_price_bdt: number;
+    assigned_guide_id?: string | null;
+    assigned_vehicle_id?: string | null;
+    departure_id?: string | null;
+  }>;
+  participants: Array<{
+    passenger_id: string;
+    booking_id: string;
+    booking_reference: string;
+    full_name: string;
+    passenger_type: string;
+    phone?: string | null;
+    email?: string | null;
+    passport_number?: string | null;
+    booking_status: string;
+  }>;
+  departures_summary: AdminTourDeparture[];
+}
+
+export type FleetVehicleType = 'car' | 'microbus' | 'bus' | 'suv' | 'jeep' | 'boat' | 'motorcycle';
+
+export interface AdminFleetDriver {
+  id: string;
+  full_name: string;
+  phone: string;
+  email?: string | null;
+  nid_number?: string | null;
+  license_number: string;
+  license_class: string;
+  license_expiry: string;
+  license_alert: 'valid' | 'expiring_soon' | 'expired';
+  emergency_contact?: string | null;
+  home_city: string;
+  status: 'active' | 'on_trip' | 'off_duty' | 'suspended';
+  rating: number;
+  total_trips: number;
+  notes?: string | null;
+  created_at?: string | null;
+}
+
+export interface AdminVehicleDocument {
+  id: string;
+  vehicle_id: string;
+  document_type: 'registration' | 'fitness' | 'insurance' | 'tax_token' | 'route_permit';
+  document_number: string;
+  issued_date?: string | null;
+  expiry_date: string;
+  alert_level: 'valid' | 'expiring_soon' | 'expired';
+  file_url?: string | null;
+  verification_status: string;
+  notes?: string | null;
+}
+
+export interface AdminFleetVehicle {
+  id: string;
+  driver_id?: string | null;
+  driver_name?: string | null;
+  driver_phone?: string | null;
+  vehicle_type: FleetVehicleType;
+  make_model: string;
+  registration_number: string;
+  plate_number: string;
+  year: number;
+  color?: string | null;
+  seat_capacity: number;
+  luggage_capacity: number;
+  fuel_type: string;
+  ac_available: boolean;
+  base_daily_rate_bdt: number;
+  base_per_km_bdt: number;
+  home_hub: string;
+  status: 'available' | 'booked' | 'maintenance' | 'inactive';
+  current_lat?: number | null;
+  current_lng?: number | null;
+  display_lat?: number;
+  display_lng?: number;
+  current_speed_kmh: number;
+  heading: number;
+  last_ping_at?: string | null;
+  sos_active: boolean;
+  geofence_alert: boolean;
+  expired_documents_count?: number;
+  expiring_documents_count?: number;
+  documents?: AdminVehicleDocument[];
+  route_history?: Array<{
+    latitude: number;
+    longitude: number;
+    speed_kmh: number;
+    heading: number;
+    geofence_zone?: string | null;
+    geofence_breached: boolean;
+    sos_triggered: boolean;
+    recorded_at: string;
+  }>;
+  created_at?: string | null;
+}
+
+export interface AdminVehicleBooking {
+  id: string;
+  booking_reference: string;
+  vehicle_id: string;
+  driver_id?: string | null;
+  service_mode: 'airport' | 'city' | 'intercity' | 'rental';
+  customer_name: string;
+  customer_phone: string;
+  pickup_location: string;
+  dropoff_location?: string | null;
+  pickup_at: string;
+  return_at: string;
+  total_fare_bdt: number;
+  status: string;
+  notes?: string | null;
+  created_at?: string | null;
+}
+
+export interface AdminVehiclePricingRule {
+  id?: string;
+  vehicle_type: FleetVehicleType;
+  service_mode: 'airport' | 'city' | 'intercity' | 'rental';
+  base_fare_bdt: number;
+  per_km_bdt: number;
+  per_hour_bdt: number;
+  daily_rate_bdt: number;
+  airport_surcharge_bdt: number;
+  night_multiplier: number;
+  is_active: boolean;
+}
+
+export interface AdminVehicleMaintenanceLog {
+  id: string;
+  vehicle_id: string;
+  log_type: 'service' | 'fuel' | 'repair' | 'accident' | 'downtime';
+  title: string;
+  description?: string | null;
+  cost_bdt: number;
+  odometer_km?: number | null;
+  vendor_name?: string | null;
+  started_at: string;
+  completed_at?: string | null;
+  downtime_hours: number;
+  status: 'scheduled' | 'in_progress' | 'completed';
+}
+
+
+

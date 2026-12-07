@@ -31,8 +31,10 @@ import {
   ShieldAlert,
   ArrowUpDown,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  SlidersHorizontal
 } from 'lucide-react';
+import { HotelDetailConsole } from './HotelDetailConsole';
 
 export const HotelManagementTable: React.FC = () => {
   const { user, hasPermission } = useAuth();
@@ -46,6 +48,7 @@ export const HotelManagementTable: React.FC = () => {
 
   // Action Confirmation Modal
   const [targetHotel, setTargetHotel] = useState<TenantHotel | null>(null);
+  const [detailHotel, setDetailHotel] = useState<TenantHotel | null>(null);
   const [actionType, setActionType] = useState<HotelStatus | null>(null);
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -169,12 +172,14 @@ export const HotelManagementTable: React.FC = () => {
         header: 'Oversight Controls',
         cell: ({ row }) => {
           const h = row.original;
-          if (!canManage) {
-            return <span className="text-xs text-slate-400 italic">Read-only view</span>;
-          }
 
           return (
             <div className="flex items-center gap-1.5">
+              <Button size="sm" variant="outline" onClick={() => setDetailHotel(h)}>
+                <SlidersHorizontal className="w-3.5 h-3.5" /> Console
+              </Button>
+              {!canManage && <span className="text-xs text-slate-400 italic">Read-only</span>}
+              {canManage && <>
               {h.status === 'pending' && (
                 <Button
                   size="sm"
@@ -213,6 +218,7 @@ export const HotelManagementTable: React.FC = () => {
                   <RotateCcw className="w-3.5 h-3.5" /> Reactivate
                 </Button>
               )}
+              </>}
             </div>
           );
         }
@@ -344,6 +350,14 @@ export const HotelManagementTable: React.FC = () => {
       </Card>
 
       {/* Confirmation Modal */}
+      {detailHotel && (
+        <HotelDetailConsole
+          hotel={detailHotel}
+          canManage={canManage}
+          onClose={() => setDetailHotel(null)}
+          onSaved={loadHotels}
+        />
+      )}
       <Modal
         isOpen={!!targetHotel && !!actionType}
         onClose={() => {

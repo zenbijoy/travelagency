@@ -2,32 +2,152 @@
  * ShopnoJatra Platform Admin Control Center - Enterprise Domain Types
  */
 
-export type AdminRole = 
-  | 'super_admin' 
-  | 'ops_admin' 
-  | 'finance_admin' 
-  | 'support_admin' 
-  | 'readonly';
+export type AdminRole =
+  | 'super_admin'
+  | 'main_admin'
+  | 'ops_admin'
+  | 'booking_admin'
+  | 'flight_admin'
+  | 'hotel_admin'
+  | 'tour_admin'
+  | 'agency_admin'
+  | 'finance_admin'
+  | 'accountant_admin'
+  | 'marketing_admin'
+  | 'content_admin'
+  | 'support_admin'
+  | 'fraud_admin'
+  | 'readonly'
+  | 'custom_role';
+
+export type AdminAction = 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'reject' | 'export' | 'import' | 'manage';
 
 export type AdminPermission =
-  | 'users.view'
-  | 'users.manage'
-  | 'agencies.view'
-  | 'agencies.manage'
+  | `users.${AdminAction}`
+  | 'users.ban'
+  | 'users.suspend'
+  | 'users.verify_kyc'
+  | `agencies.${AdminAction}`
+  | 'agencies.verify'
+  | 'agencies.suspend'
+  | 'agencies.reject'
+  | 'agencies.reactivate'
   | 'agencies.kyc_review'
-  | 'hotels.view'
-  | 'hotels.manage'
-  | 'bookings.view'
-  | 'bookings.manage'
-  | 'payments.view'
+  | `hotels.${AdminAction}`
+  | 'hotels.verify'
+  | 'hotels.suspend'
+  | 'hotels.activate'
+  | 'hotels.pricing'
+  | `flights.${AdminAction}`
+  | `tours.${AdminAction}`
+  | `vehicles.${AdminAction}`
+  | `marketplace.${AdminAction}`
+  | 'marketplace.verify'
+  | `bookings.${AdminAction}`
+  | 'bookings.modify'
+  | 'bookings.cancel'
+  | `destinations.${AdminAction}`
+  | `marketing.${AdminAction}`
+  | 'marketing.campaigns'
+  | `coupons.${AdminAction}`
+  | 'coupons.manage'
+  | 'campaigns.view'
+  | 'campaigns.manage'
+  | 'ads.manage'
+  | `reviews.${AdminAction}`
+  | 'reviews.moderate'
+  | `support.${AdminAction}`
+  | 'support.manage'
+  | 'notifications.send'
+  | `payments.${AdminAction}`
   | 'payments.reconcile'
-  | 'refunds.view'
+  | 'payments.settle'
+  | `refunds.${AdminAction}`
   | 'refunds.approve'
   | 'refunds.reject'
-  | 'monitoring.view'
+  | 'refunds.hold'
+  | `commissions.${AdminAction}`
+  | 'commissions.update'
+  | 'commissions.payout'
+  | `monitoring.${AdminAction}`
   | 'monitoring.circuit_break'
-  | 'audit.view'
+  | 'fraud.view'
+  | 'fraud.manage'
+  | `reports.${AdminAction}`
+  | 'reports.export'
+  | `audit.${AdminAction}`
+  | `settings.${AdminAction}`
+  | 'settings.manage'
+  | `rbac.${AdminAction}`
   | 'rbac.manage';
+
+export const ALL_ADMIN_ROLES: AdminRole[] = [
+  'super_admin', 'main_admin', 'ops_admin', 'booking_admin', 'flight_admin',
+  'hotel_admin', 'tour_admin', 'agency_admin', 'finance_admin', 'accountant_admin',
+  'marketing_admin', 'content_admin', 'support_admin', 'fraud_admin', 'readonly',
+  'custom_role',
+];
+
+export const ROLE_LABELS: Record<AdminRole, string> = {
+  super_admin: 'Super Admin',
+  main_admin: 'Main Admin',
+  ops_admin: 'Ops Admin',
+  booking_admin: 'Booking Admin',
+  flight_admin: 'Flight Admin',
+  hotel_admin: 'Hotel Admin',
+  tour_admin: 'Tour Admin',
+  agency_admin: 'Agency Admin',
+  finance_admin: 'Finance Admin',
+  accountant_admin: 'Accountant Admin',
+  marketing_admin: 'Marketing Admin',
+  content_admin: 'Content Admin',
+  support_admin: 'Support Admin',
+  fraud_admin: 'Fraud Analyst',
+  readonly: 'Read-Only',
+  custom_role: 'Custom Role',
+};
+
+export const ROLE_COLORS: Record<AdminRole, 'purple' | 'blue' | 'emerald' | 'amber' | 'slate' | 'rose' | 'navy'> = {
+  super_admin: 'purple',
+  main_admin: 'navy',
+  ops_admin: 'blue',
+  booking_admin: 'blue',
+  flight_admin: 'blue',
+  hotel_admin: 'emerald',
+  tour_admin: 'emerald',
+  agency_admin: 'emerald',
+  finance_admin: 'emerald',
+  accountant_admin: 'emerald',
+  marketing_admin: 'amber',
+  content_admin: 'amber',
+  support_admin: 'amber',
+  fraud_admin: 'rose',
+  readonly: 'slate',
+  custom_role: 'slate',
+};
+
+export interface AdminUser {
+  id: string;
+  name: string;
+  email: string;
+  role: AdminRole;
+  avatarUrl?: string;
+  department: string;
+  lastLogin: string;
+  isActive: boolean;
+  permissions: AdminPermission[];
+}
+
+export interface AdminRoleDefinition {
+  id: string;
+  name: string;
+  slug: string;
+  description?: string;
+  isSystem: boolean;
+  isActive: boolean;
+  permissions: AdminPermission[];
+  basePermissions: AdminPermission[];
+}
 
 export interface AdminUser {
   id: string;

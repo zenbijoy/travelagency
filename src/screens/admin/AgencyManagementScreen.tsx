@@ -68,6 +68,8 @@ import {
 import { useRBAC } from "./rbac";
 import { AdminPagination } from "./AdminPagination";
 import { DestructiveConfirmModal } from "./DestructiveConfirmModal";
+import { apiRequest } from "../../services/apiClient";
+import { exportCsvOrTextFile } from "../../utils/webExport";
 
 import { useResponsive } from "../../hooks/useResponsive";
 import { RTLIcon } from "../../components/ui";
@@ -139,6 +141,9 @@ export interface AgencyItem {
   supportPhone: string;
   email?: string;
   agencyType?: string;
+  adminNotes?: string;
+  commissionRate?: number;
+  verificationStatus?: string;
 }
 
 export interface AgencyAdCard {
@@ -185,12 +190,26 @@ const SAMPLE_BOOKINGS: BookingRecord[] = [];
 
 const INITIAL_PAYOUT_REQUESTS: AgencyPayoutItem[] = [];
 
-export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
+export interface AgencyManagementScreenProps {
+  admin?: AdminUser | null;
+  mode?: "directory" | "operations";
+}
+
+export const AgencyManagementScreen: React.FC<AgencyManagementScreenProps> = ({
   admin: propAdmin,
+  mode = "directory",
 }) => {
   const { width, isTablet, isDesktop } = useResponsive();
-  const { admin: rbacAdmin } = useRBAC();
+  const { admin: rbacAdmin, hasPermission } = useRBAC();
   const admin = propAdmin || rbacAdmin;
+  const canVerifyAgency =
+    hasPermission("agencies.verify") || admin?.role === "super_admin";
+  const canEditAgency =
+    hasPermission("agencies.edit") || admin?.role === "super_admin";
+  const canManageCommissions =
+    hasPermission("commissions.edit") ||
+    hasPermission("payments.manage") ||
+    admin?.role === "super_admin";
   const [agenciesList, setAgenciesList] = useState<AgencyItem[]>(INITIAL_AGENCIES);
   const [agencyPage, setAgencyPage] = useState(1);
   const AGENCY_PAGE_SIZE = 25; // 25-item cursor pagination (Requirement 4)
@@ -225,6 +244,61 @@ export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
   const [commissionNotes, setCommissionNotes] = useState<string>("Standard operational split matrix");
   const [payoutTab, setPayoutTab] = useState<"pending" | "processed" | "all">("pending");
   const [payoutRequests, setPayoutRequests] = useState<AgencyPayoutItem[]>(INITIAL_PAYOUT_REQUESTS);
+  const [globalPayments, setGlobalPayments] = useState<GlobalPaymentItem[]>([]);
+  const [agencyOverviewStats, setAgencyOverviewStats] = useState({
+    active: 0,
+    verified: 0,
+    pending: 0,
+    suspended: 0,
+    inactive: 0,
+    thisMonth: 0,
+  });
+  const [agencyDocs, setAgencyDocs] = useState<
+    Array<{
+      id: string;
+      agency_id: string;
+      document_type: string;
+      file_name?: string;
+      file_url?: string;
+      is_verified: boolean;
+      created_at?: string;
+    }>
+  >([]);
+  const [agencyLogs, setAgencyLogs] = useState<
+    Array<{
+      id: string;
+      agency_id: string;
+      action: string;
+      details: string;
+      severity?: string;
+      created_at: string;
+    }>
+  >([]);
+  const [adminNotesDraft, setAdminNotesDraft] = useState<string>("");
+  const [savingAdminNotes, setSavingAdminNotes] = useState<boolean>(false);
+  const [walletStatement, setWalletStatement] = useState<{
+    available_paisa: number;
+    pending_paisa: number;
+    reserved_paisa: number;
+    commission_rate: number;
+    statement: Array<{
+      id: string;
+      ref: string;
+      date: string;
+      amount_paisa: number;
+      status: string;
+      type: string;
+    }>;
+    staff: Array<{ id: string; full_name?: string; role?: string; email?: string }>;
+  } | null>(null);
+  const [commissionReport, setCommissionReport] = useState<any>(null);
+  const [rejectPayoutModal, setRejectPayoutModal] = useState<{
+    visible: boolean;
+    payout: AgencyPayoutItem | null;
+    reason: string;
+    submitting: boolean;
+  }>({ visible: false, payout: null, reason: "", submitting: false });
+  const [submittingNewAgency, setSubmittingNewAgency] = useState<boolean>(false);
 
   // Double-Confirmation Security Modal State (Requirement 2: Suspend Agency, Ban User/Agency, Revoke License)
   const [securityModal, setSecurityModal] = useState<AgencySecurityModalState>({
@@ -250,110 +324,255 @@ export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
         let query = supabase.from("agencies").select("*", { count: "exact" });
         const trimmed = queryText.trim();
         if (trimmed) {
-          // Full-text search by name, email, or agency trade license number
           query = query.or(
             `name.ilike.%${trimmed}%,email.ilike.%${trimmed}%,license_number.ilike.%${trimmed}%`
           );
         }
 
-        const { data, count, error } = await query
-          .order("created_at", { ascending: false })
-          .range(from, to);
+        const [agenciesRes, allStatusRes, bookingsRes, payoutsRes, adsRes] =
+          await Promise.all([
+            query.order("created_at", { ascending: false }).range(from, to),
+            supabase
+              .from("agencies")
+              .select("id, status, is_verified, verification_status, created_at"),
+            supabase
+              .from("bookings")
+              .select(
+                "id, agency_id, customer_id, user_id, booking_reference, final_price, total_price, amount, status, check_in_date, travel_date, created_at, hotel:hotels(name)"
+              )
+              .order("created_at", { ascending: false })
+              .limit(300),
+            supabase
+              .from("agency_commissions")
+              .select("*")
+              .order("created_at", { ascending: false })
+              .limit(100),
+            supabase
+              .from("advertisements")
+              .select("*")
+              .order("created_at", { ascending: false }),
+          ]);
 
-        if (!error && data && data.length > 0) {
-          const mapped: AgencyItem[] = data.map((a: any, idx: number) => ({
-            id: a.id,
-            name: a.name,
-            avatarText:
-              a.name
-                .split(" ")
-                .map((w: string) => w[0])
-                .slice(0, 2)
-                .join("")
-                .toUpperCase() || "AG",
-            status: a.is_verified
-              ? "Verified"
-              : a.status === "suspended"
-              ? "Suspended"
-              : a.status === "inactive"
-              ? "Inactive"
-              : "Pending",
-            rating: Number(a.rating || 4.9),
-            reviewsCount: a.total_reviews || 48,
-            location: `${a.city || "Dhaka"}, ${a.country || "Bangladesh"}`,
-            revenue: `৳${((a.total_bookings || 140) * 12500).toLocaleString()}`,
-            bookings: a.total_bookings || 140,
-            customers: (a.total_bookings || 140) * 2,
-            responseTime: "< 15 mins",
-            acceptanceRate: "98.5%",
-            cancellationRate: "0.8%",
-            agencyId: a.license_number || `TL-DHK-${8000 + from + idx}`,
-            ownerName: a.contact_person || a.name + " Management",
-            ownerPhone: a.phone || "01863054816",
-            managerName: "Operations Lead",
-            managerPhone: a.phone || "01711963652",
-            supportPhone: a.phone || "01863054816",
-            email: a.email || "support@" + (a.slug || "agency") + ".com",
-            agencyType: "IATA Certified Tour Operator",
-          }));
+        const allAgencyRows = allStatusRes.data || [];
+        const monthAgo = new Date();
+        monthAgo.setDate(monthAgo.getDate() - 30);
+        const verifiedCnt = allAgencyRows.filter(
+          (r: any) => r.is_verified || r.verification_status === "verified"
+        ).length;
+        const suspendedCnt = allAgencyRows.filter(
+          (r: any) => r.status === "suspended"
+        ).length;
+        const inactiveCnt = allAgencyRows.filter(
+          (r: any) => r.status === "inactive"
+        ).length;
+        const pendingCnt = allAgencyRows.filter(
+          (r: any) =>
+            !r.is_verified &&
+            r.verification_status !== "verified" &&
+            r.status !== "suspended" &&
+            r.status !== "inactive"
+        ).length;
+        const thisMonthCnt = allAgencyRows.filter(
+          (r: any) => r.created_at && new Date(r.created_at) >= monthAgo
+        ).length;
+
+        setAgencyOverviewStats({
+          active: Math.max(0, allAgencyRows.length - suspendedCnt - inactiveCnt),
+          verified: verifiedCnt,
+          pending: pendingCnt,
+          suspended: suspendedCnt,
+          inactive: inactiveCnt,
+          thisMonth: thisMonthCnt,
+        });
+
+        const bookingRows = bookingsRes.data || [];
+        const agencyNameById = new Map<string, string>();
+        for (const r of agenciesRes.data || []) {
+          agencyNameById.set(r.id, r.name);
+        }
+
+        const bookingAgg = new Map<
+          string,
+          { count: number; revenue: number; customers: Set<string>; cancelled: number }
+        >();
+        for (const b of bookingRows) {
+          if (!b.agency_id) continue;
+          const cur = bookingAgg.get(b.agency_id) || {
+            count: 0,
+            revenue: 0,
+            customers: new Set<string>(),
+            cancelled: 0,
+          };
+          cur.count += 1;
+          cur.revenue += Number(b.final_price ?? b.total_price ?? b.amount ?? 0);
+          const cid = b.customer_id || b.user_id;
+          if (cid) cur.customers.add(String(cid));
+          if (b.status === "cancelled") cur.cancelled += 1;
+          bookingAgg.set(b.agency_id, cur);
+        }
+
+        if (!agenciesRes.error && agenciesRes.data && agenciesRes.data.length > 0) {
+          const mapped: AgencyItem[] = agenciesRes.data.map((a: any) => {
+            const agg = bookingAgg.get(a.id);
+            const realBookings = agg ? agg.count : Number(a.total_bookings || 0);
+            const realRevenue = agg ? agg.revenue : 0;
+            const realCustomers = agg ? agg.customers.size : 0;
+            const cancelPct =
+              agg && agg.count > 0
+                ? `${((agg.cancelled / agg.count) * 100).toFixed(1)}%`
+                : "0.0%";
+
+            return {
+              id: a.id,
+              name: a.name,
+              avatarText:
+                a.name
+                  .split(" ")
+                  .map((w: string) => w[0])
+                  .slice(0, 2)
+                  .join("")
+                  .toUpperCase() || "AG",
+              status: a.is_verified || a.verification_status === "verified"
+                ? "Verified"
+                : a.status === "suspended"
+                ? "Suspended"
+                : a.status === "inactive"
+                ? "Inactive"
+                : "Pending",
+              rating: Number(a.rating || 0),
+              reviewsCount: Number(a.total_reviews || 0),
+              location: [a.city, a.country].filter(Boolean).join(", ") || "Unspecified",
+              revenue: `৳${Math.round(realRevenue).toLocaleString()}`,
+              bookings: realBookings,
+              customers: realCustomers,
+              responseTime: a.response_time || "N/A",
+              acceptanceRate: a.acceptance_rate || "100%",
+              cancellationRate: cancelPct,
+              agencyId: a.license_number || a.id.slice(0, 8).toUpperCase(),
+              ownerName: a.contact_person || a.name,
+              ownerPhone: a.phone || "N/A",
+              managerName: a.manager_name || "Operations Desk",
+              managerPhone: a.phone || "N/A",
+              supportPhone: a.phone || "N/A",
+              email: a.email || "",
+              agencyType: a.type || "Travel Agency",
+              adminNotes: a.admin_notes || "",
+              commissionRate: Number(a.commission_rate ?? 10),
+              verificationStatus: a.verification_status || (a.is_verified ? "verified" : "pending"),
+            };
+          });
           setAgenciesList(mapped);
-          setTotalAgenciesCount(count ?? mapped.length);
+          setTotalAgenciesCount(agenciesRes.count ?? mapped.length);
           if (!selectedAgency && mapped.length > 0) {
             setSelectedAgency(mapped[0]);
           }
         } else {
           setAgenciesList([]);
-          setTotalAgenciesCount(count ?? 0);
+          setTotalAgenciesCount(agenciesRes.count ?? 0);
         }
 
-        // 2. Load real agency ads from advertisements table
-        const { data: adsData } = await supabase
-          .from("advertisements")
-          .select("*")
-          .order("created_at", { ascending: false });
-
-        if (adsData && adsData.length > 0) {
+        if (adsRes.data && adsRes.data.length > 0) {
           setAgencyAdsList(
-            adsData.map((ad: any) => ({
+            adsRes.data.map((ad: any) => ({
               id: ad.id,
               title: ad.title,
               adType: ad.placement === "banner" ? "Banner Ad" : "Sponsored Package",
               packageName: ad.title,
-              agencyName: "Verified Agency Partner",
+              agencyName: agencyNameById.get(ad.agency_id) || "Agency Partner",
               status: ad.status === "active" ? "Active" : "Paused",
-              dailyBudget: "$120/day",
-              impressions: "34,200",
-              clicks: String(ad.click_count || 1240),
-              ctr: "5.8%",
-              totalSpent: "$840.00",
+              dailyBudget: `৳${Number(ad.daily_budget || 0).toLocaleString()}/day`,
+              impressions: String(ad.impression_count || 0),
+              clicks: String(ad.click_count || 0),
+              ctr: ad.impression_count
+                ? `${(((ad.click_count || 0) / ad.impression_count) * 100).toFixed(1)}%`
+                : "0.0%",
+              totalSpent: `৳${Number(ad.total_spent || 0).toLocaleString()}`,
             }))
           );
+        } else {
+          setAgencyAdsList([]);
         }
 
-        // 3. Load real agency bookings from bookings table
-        const { data: bData } = await supabase
-          .from("bookings")
-          .select("*, hotel:hotels(*)")
-          .order("created_at", { ascending: false });
+        setAgencyBookingsList(
+          bookingRows.map((b: any) => ({
+            id: b.id,
+            bookingRef: b.booking_reference || `BK-${String(b.id).slice(0, 6).toUpperCase()}`,
+            customerName: b.customer_id ? `Customer ${String(b.customer_id).slice(0, 6)}` : "Traveler",
+            packageName: b.hotel?.name || "Travel Booking",
+            agencyName: agencyNameById.get(b.agency_id) || "Partner Agency",
+            date: (b.check_in_date || b.travel_date || b.created_at || "").slice(0, 10),
+            amount: `৳${Number(b.final_price ?? b.total_price ?? b.amount ?? 0).toLocaleString()}`,
+            status:
+              b.status === "confirmed"
+                ? "Confirmed"
+                : b.status === "cancelled"
+                ? "Cancelled"
+                : b.status === "pending"
+                ? "Pending"
+                : "Completed",
+          }))
+        );
 
-        if (bData && bData.length > 0) {
-          setAgencyBookingsList(
-            bData.map((b: any) => ({
-              id: b.id,
-              bookingRef: b.booking_reference || `BK-${b.id.slice(0, 6).toUpperCase()}`,
-              customerName: "Valued Traveler",
-              packageName: b.hotel?.name || "Exclusive Tour Package",
-              agencyName: "Verified Agency Partner",
-              date: b.check_in_date || b.travel_date || new Date().toISOString().slice(0, 10),
-              amount: `$${b.total_price || b.amount || 450}`,
-              status:
-                b.status === "confirmed"
-                  ? "Confirmed"
-                  : b.status === "cancelled"
-                  ? "Cancelled"
-                  : "Completed",
-            }))
-          );
+        const commRows = payoutsRes.data || [];
+        const mappedPayouts: AgencyPayoutItem[] = commRows.map((row: any) => {
+          const gross = Number(row.gross_amount ?? row.amount ?? 0);
+          const fee = Number(row.commission_amount ?? row.platform_fee ?? 0);
+          const net = Number(row.net_payout ?? Math.max(0, gross - fee));
+          const normalizedStatus: "pending" | "paid_out" | "rejected" =
+            row.status === "paid_out" || row.status === "settled" || row.status === "completed"
+              ? "paid_out"
+              : row.status === "reversed" || row.status === "rejected"
+              ? "rejected"
+              : "pending";
+          return {
+            id: row.id,
+            agency_id: row.agency_id,
+            agency_name: agencyNameById.get(row.agency_id) || row.agency_name || "Agency Partner",
+            license_number: row.license_number || "REG",
+            bank_name: row.bank_name || "Bank Transfer / BEFTN",
+            account_name: row.account_name || agencyNameById.get(row.agency_id) || "Beneficiary",
+            account_number: row.account_number || "On file",
+            routing_number: row.routing_number || "N/A",
+            amount: `৳${Math.round(gross).toLocaleString()}`,
+            currency: row.currency || "BDT",
+            commission_fee: `৳${Math.round(fee).toLocaleString()}`,
+            net_amount: `৳${Math.round(net).toLocaleString()}`,
+            commission_balance: `৳${Math.round(net).toLocaleString()}`,
+            status: normalizedStatus,
+            requested_at: row.created_at || new Date().toISOString(),
+            reference: row.reference || `PY-${String(row.id).slice(0, 6).toUpperCase()}`,
+          };
+        });
+        setPayoutRequests(mappedPayouts);
+
+        setGlobalPayments(
+          commRows.map((row: any) => {
+            const st: GlobalPaymentItem["status"] =
+              row.status === "paid_out" || row.status === "completed"
+                ? "Completed"
+                : row.status === "on_hold" || row.status === "hold"
+                ? "On Hold"
+                : row.status === "reversed" || row.status === "failed"
+                ? "Failed"
+                : "Pending";
+            return {
+              id: row.id,
+              invoiceRef: row.reference || `INV-${String(row.id).slice(0, 6).toUpperCase()}`,
+              agencyName: agencyNameById.get(row.agency_id) || row.agency_name || "Agency Partner",
+              date: (row.created_at || "").slice(0, 10),
+              amount: `৳${Number(row.net_payout ?? row.amount ?? 0).toLocaleString()}`,
+              status: st,
+              iconName: st === "Completed" ? "check-circle" : st === "Failed" ? "times-circle" : "clock",
+            };
+          })
+        );
+
+        // Load FastAPI commission reports (best-effort; stays non-fatal if offline)
+        try {
+          const rep = await apiRequest<any>("/admin/commissions/reports", { retries: 0, timeoutMs: 4000 });
+          setCommissionReport(rep);
+        } catch {
+          // Backend optional on standalone mobile preview
         }
       } catch (err) {
         console.warn("AgencyManagementScreen Supabase fetch:", err);
@@ -364,6 +583,76 @@ export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
     },
     [selectedAgency]
   );
+
+  // Load selected agency's documents, activity logs, and FastAPI wallet statement
+  useEffect(() => {
+    if (!selectedAgency?.id) {
+      setAgencyDocs([]);
+      setAgencyLogs([]);
+      setWalletStatement(null);
+      return;
+    }
+    setAdminNotesDraft(selectedAgency.adminNotes || "");
+    let cancelled = false;
+
+    const loadDetailsForAgency = async () => {
+      try {
+        const [docsRes, logsRes] = await Promise.all([
+          supabase
+            .from("agency_documents")
+            .select("*")
+            .eq("agency_id", selectedAgency.id)
+            .order("created_at", { ascending: false }),
+          supabase
+            .from("agency_activity_logs")
+            .select("*")
+            .eq("agency_id", selectedAgency.id)
+            .order("created_at", { ascending: false })
+            .limit(20),
+        ]);
+        if (!cancelled) {
+          setAgencyDocs(docsRes.data || []);
+          setAgencyLogs(logsRes.data || []);
+        }
+      } catch (e) {
+        console.warn("Agency doc/log load failed:", e);
+      }
+
+      try {
+        const res = await apiRequest<any>(
+          `/admin/agencies/${selectedAgency.id}/wallet-statement`,
+          { retries: 0, timeoutMs: 4000 }
+        );
+        const stmt = res?.data ?? res;
+        if (!cancelled && stmt) {
+          setWalletStatement({
+            available_paisa: Number(stmt.wallet?.available_paisa ?? Math.round((stmt.wallet?.available_bdt ?? 0) * 100)),
+            pending_paisa: Number(stmt.wallet?.pending_paisa ?? Math.round((stmt.wallet?.pending_escrow_bdt ?? stmt.wallet?.pending_bdt ?? 0) * 100)),
+            reserved_paisa: Number(stmt.wallet?.reserved_paisa ?? Math.round((stmt.wallet?.commission_earned_bdt ?? 0) * 100)),
+            commission_rate: Number(stmt.agency?.commission_rate ?? selectedAgency.commissionRate ?? 10),
+            statement: Array.isArray(stmt.statement)
+              ? stmt.statement.map((row: any) => ({
+                  id: row.id,
+                  ref: row.reference || row.ref || String(row.id).slice(0, 8).toUpperCase(),
+                  date: row.created_at || row.date || "",
+                  amount_paisa: Math.round(Number(row.amount_bdt ?? 0) * 100),
+                  status: row.status || "posted",
+                  type: row.source || row.direction || "ledger",
+                }))
+              : [],
+            staff: Array.isArray(stmt.staff) ? stmt.staff : [],
+          });
+        }
+      } catch {
+        if (!cancelled) setWalletStatement(null);
+      }
+    };
+
+    loadDetailsForAgency();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedAgency?.id]);
 
   useEffect(() => {
     loadAgenciesFromSupabase(agencyPage, searchQuery);
@@ -543,12 +832,35 @@ export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
 
   // Commission Tier Manager Handlers (Requirement 3)
   const handleSaveCommissionSplits = async () => {
-    if (!admin) {
-      showLocalizedAlert("Governance Block", "No administrative session.");
+    if (!admin || !canManageCommissions) {
+      showLocalizedAlert("Governance Block", "Missing commission edit permission.");
       return;
     }
     const timestamp = new Date().toISOString();
     try {
+      // Persist to FastAPI commission engine (versioned rules table) if available
+      try {
+        await apiRequest("/admin/commissions/rules", {
+          method: "POST",
+          retries: 0,
+          timeoutMs: 4000,
+          body: JSON.stringify({
+            name:
+              commissionScope === "global"
+                ? `Global Base Split (${commissionRate.toFixed(1)}%)`
+                : `${selectedAgency?.name || "Agency"} Custom Split (${commissionRate.toFixed(1)}%)`,
+            rule_scope: commissionScope === "global" ? "global" : "agency",
+            agency_id: commissionScope === "agency" ? selectedAgency?.id : null,
+            percentage_rate: commissionRate,
+            priority: commissionScope === "agency" ? 200 : 100,
+            notes: commissionNotes,
+            is_active: true,
+          }),
+        });
+      } catch {
+        // Fallback to Supabase settings/agency details when FastAPI is unavailable
+      }
+
       if (commissionScope === "global") {
         await supabase.from("system_settings").upsert({
           setting_key: "commission_splits",
@@ -568,7 +880,6 @@ export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
         });
       }
 
-      // Log to admin_activity_logs
       await executeAdminCommand(
         new UpdateCommissionSplitCommand(
           {
@@ -582,7 +893,7 @@ export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
 
       showLocalizedAlert(
         "Commission Splits Saved",
-        `Custom split ${commissionRate.toFixed(1)}% applied (${commissionScope === "global" ? "All Agencies" : selectedAgency?.name}) and logged to admin_activity_logs.`
+        `Custom split ${commissionRate.toFixed(1)}% applied (${commissionScope === "global" ? "All Agencies" : selectedAgency?.name}) and logged.`
       );
     } catch (err: any) {
       showLocalizedAlert("Error", err.message || "Failed to persist commission configuration.");
@@ -591,16 +902,24 @@ export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
 
   // Approve Agency Bank Payout Request (Requirement 3)
   const handleApprovePayout = async (payout: AgencyPayoutItem) => {
-    if (!admin) return;
+    if (!admin || !canManageCommissions) {
+      showLocalizedAlert("Governance Block", "Missing payout approval permission.");
+      return;
+    }
     const timestamp = new Date().toISOString();
     try {
-      // Update commission ledger status
       await supabase
         .from("agency_commissions")
         .update({ status: "paid_out", updated_at: timestamp })
-        .eq("agency_id", payout.agency_id);
+        .eq("id", payout.id);
 
-      // Audit log
+      await supabase.from("agency_activity_logs").insert({
+        agency_id: payout.agency_id,
+        action: "payout_approved",
+        details: `Settlement ${payout.reference} (${payout.net_amount}) approved by ${admin.name || "Admin"}`,
+        severity: "info",
+      });
+
       await executeAdminCommand(
         new ApprovePartnerPayoutCommand(payout.id, payout.net_amount, payout.agency_name),
         admin
@@ -612,60 +931,177 @@ export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
 
       showLocalizedAlert(
         "Payout Disbursed",
-        `Settlement of ${payout.net_amount} for ${payout.agency_name} approved for ${payout.bank_name} transfer. Logged to admin_activity_logs.`
+        `Settlement of ${payout.net_amount} for ${payout.agency_name} approved for ${payout.bank_name} transfer.`
       );
     } catch (err: any) {
       showLocalizedAlert("Payout Error", err.message || "Failed to process bank settlement.");
     }
   };
 
-  // Reject Agency Bank Payout Request (Requirement 3)
-  const handleRejectPayout = async (payout: AgencyPayoutItem) => {
-    Alert.prompt(
-      "Reject Payout Request",
-      `Enter compliance rejection note for ${payout.agency_name}:`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Reject Payout",
-          style: "destructive",
-          onPress: async (reason?: string) => {
-            const auditReason = reason?.trim() || "Compliance verification discrepancy";
-            const timestamp = new Date().toISOString();
-            try {
-              await supabase
-                .from("agency_commissions")
-                .update({ status: "reversed", updated_at: timestamp })
-                .eq("agency_id", payout.agency_id);
+  // Open cross-platform modal to reject Agency Bank Payout Request (replaces iOS-only Alert.prompt)
+  const handleRejectPayout = (payout: AgencyPayoutItem) => {
+    if (!admin || !canManageCommissions) {
+      showLocalizedAlert("Governance Block", "Missing payout governance permission.");
+      return;
+    }
+    setRejectPayoutModal({
+      visible: true,
+      payout,
+      reason: "",
+      submitting: false,
+    });
+  };
 
-              await supabase.from("admin_activity_logs").insert({
-                admin_id: admin?.id || null,
-                action: "PARTNER_PAYOUT_REJECT",
-                module: "commissions",
-                entity_type: "agency_payout",
-                entity_id: payout.id,
-                details: {
-                  agency_name: payout.agency_name,
-                  amount: payout.amount,
-                  reason: auditReason,
-                  bank: payout.bank_name,
-                  timestamp,
-                },
-                created_at: timestamp,
-              });
+  const handleConfirmRejectPayout = async () => {
+    const { payout, reason } = rejectPayoutModal;
+    if (!payout) return;
+    const auditReason = reason.trim() || "Compliance verification discrepancy";
+    const timestamp = new Date().toISOString();
+    setRejectPayoutModal((prev) => ({ ...prev, submitting: true }));
+    try {
+      await supabase
+        .from("agency_commissions")
+        .update({ status: "reversed", updated_at: timestamp })
+        .eq("id", payout.id);
 
-              setPayoutRequests((prev) =>
-                prev.map((p) => (p.id === payout.id ? { ...p, status: "rejected" } : p))
-              );
-
-              showLocalizedAlert("Payout Rejected", `Request marked rejected and logged to admin_activity_logs.`);
-            } catch (err: any) {
-              showLocalizedAlert("Error", err.message || "Failed to record rejection.");
-            }
+      await Promise.all([
+        supabase.from("admin_activity_logs").insert({
+          admin_id: admin?.id || null,
+          action: "PARTNER_PAYOUT_REJECT",
+          module: "commissions",
+          entity_type: "agency_payout",
+          entity_id: payout.id,
+          details: {
+            agency_name: payout.agency_name,
+            amount: payout.amount,
+            reason: auditReason,
+            bank: payout.bank_name,
+            timestamp,
           },
-        },
-      ]
-    );
+          created_at: timestamp,
+        }),
+        supabase.from("agency_activity_logs").insert({
+          agency_id: payout.agency_id,
+          action: "payout_rejected",
+          details: `Payout ${payout.reference} rejected: ${auditReason}`,
+          severity: "warning",
+        }),
+      ]);
+
+      setPayoutRequests((prev) =>
+        prev.map((p) => (p.id === payout.id ? { ...p, status: "rejected" } : p))
+      );
+      setRejectPayoutModal({ visible: false, payout: null, reason: "", submitting: false });
+      showLocalizedAlert("Payout Rejected", "Request marked rejected and logged to audit logs.");
+    } catch (err: any) {
+      setRejectPayoutModal((prev) => ({ ...prev, submitting: false }));
+      showLocalizedAlert("Error", err.message || "Failed to record rejection.");
+    }
+  };
+
+  const handleSaveAdminNotes = async () => {
+    if (!selectedAgency || !canEditAgency) {
+      showLocalizedAlert("Governance Block", "Missing edit permission.");
+      return;
+    }
+    setSavingAdminNotes(true);
+    try {
+      try {
+        await apiRequest(`/admin/agencies/${selectedAgency.id}`, {
+          method: "PATCH",
+          retries: 0,
+          timeoutMs: 4000,
+          body: JSON.stringify({ admin_notes: adminNotesDraft }),
+        });
+      } catch {
+        const { error } = await supabase
+          .from("agencies")
+          .update({ admin_notes: adminNotesDraft })
+          .eq("id", selectedAgency.id);
+        if (error) throw error;
+      }
+      await supabase.from("agency_activity_logs").insert({
+        agency_id: selectedAgency.id,
+        action: "admin_notes_updated",
+        details: `Admin notes updated by ${admin?.name || "Admin"}`,
+        severity: "info",
+      });
+      setSelectedAgency((prev) => (prev ? { ...prev, adminNotes: adminNotesDraft } : prev));
+      setAgenciesList((prev) =>
+        prev.map((a) => (a.id === selectedAgency.id ? { ...a, adminNotes: adminNotesDraft } : a))
+      );
+      showLocalizedAlert("Saved", "Admin notes saved and logged.");
+    } catch (err: any) {
+      showLocalizedAlert("Error", err.message || "Failed to save admin notes.");
+    } finally {
+      setSavingAdminNotes(false);
+    }
+  };
+
+  const handleCreateAgencySubmit = async () => {
+    if (!canEditAgency) {
+      showLocalizedAlert("Governance Block", "Missing agency creation permission.");
+      return;
+    }
+    if (!formAgencyName.trim() || !formEmailAddress.trim()) {
+      showLocalizedAlert("Validation", "Agency Name and Email Address are required.");
+      return;
+    }
+    setSubmittingNewAgency(true);
+    try {
+      try {
+        await apiRequest("/admin/agencies", {
+          method: "POST",
+          retries: 0,
+          timeoutMs: 5000,
+          body: JSON.stringify({
+            name: formAgencyName.trim(),
+            email: formEmailAddress.trim(),
+            phone: formContactNumber.trim() || undefined,
+            country: formCountry,
+            city: "Dhaka",
+            tier: "Standard",
+            verification_status: "pending",
+          }),
+        });
+      } catch {
+        const { data: created, error } = await supabase
+          .from("agencies")
+          .insert({
+            name: formAgencyName.trim(),
+            email: formEmailAddress.trim(),
+            phone: formContactNumber.trim() || null,
+            country: formCountry,
+            type: formAgencyType,
+            status: "pending",
+            verification_status: licenseUploaded ? "under_review" : "pending",
+          })
+          .select("id")
+          .single();
+        if (error) throw error;
+        if (created?.id) {
+          await supabase.from("agency_activity_logs").insert({
+            agency_id: created.id,
+            action: "agency_created",
+            details: `Agency onboarded by ${admin?.name || "Admin"}`,
+            severity: "info",
+          });
+        }
+      }
+
+      setFormAgencyName("");
+      setFormEmailAddress("");
+      setFormContactNumber("");
+      setLicenseUploaded(false);
+      setAddStep(1);
+      await loadAgenciesFromSupabase(1, searchQuery);
+      showLocalizedAlert("Agency Created", "Partner agency persisted and queued for verification.");
+      goBack();
+    } catch (err: any) {
+      showLocalizedAlert("Creation Error", err.message || "Failed to create agency.");
+    } finally {
+      setSubmittingNewAgency(false);
+    }
   };
 
   // Add Agency Form State
@@ -836,17 +1272,25 @@ export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
         {/* Header with Add Agency Button */}
         <View style={styles.headerWithBtn}>
           <View>
-            <Text style={styles.headerTitle}>Agency Management</Text>
-            <Text style={styles.headerSubtitle}>Partner Operations Center</Text>
+            <Text style={styles.headerTitle}>
+              {mode === "operations" ? "Agency Operations & Wallets" : "Agency Management"}
+            </Text>
+            <Text style={styles.headerSubtitle}>
+              {mode === "operations"
+                ? "Unified B2B Wallets, Activity Logs & Payout Queue"
+                : "Partner Operations Center"}
+            </Text>
           </View>
 
-          <TouchableOpacity
-            style={styles.primaryAddBtnHeader}
-            onPress={() => navigateTo("add_agency")}
-          >
-            <FontAwesome5 name="plus" size={12} color="#ffffff" style={{ marginEnd: 6 }} />
-            <Text style={styles.primaryAddBtnHeaderText}>Add Agency</Text>
-          </TouchableOpacity>
+          {canEditAgency && (
+            <TouchableOpacity
+              style={styles.primaryAddBtnHeader}
+              onPress={() => navigateTo("add_agency")}
+            >
+              <FontAwesome5 name="plus" size={12} color="#ffffff" style={{ marginEnd: 6 }} />
+              <Text style={styles.primaryAddBtnHeaderText}>Add Agency</Text>
+            </TouchableOpacity>
+          )}
         </View>
 
         {/* Stats Overview */}
@@ -855,11 +1299,11 @@ export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
             <View style={styles.mainStatCard}>
               <View>
                 <Text style={styles.statLabel}>Active Agencies</Text>
-                <Text style={styles.mainStatValue}>{agenciesList.length * 416}</Text>
+                <Text style={styles.mainStatValue}>{agencyOverviewStats.active}</Text>
               </View>
               <View style={styles.trendRow}>
                 <Ionicons name="trending-up" size={14} color="#047857" />
-                <Text style={styles.trendText}> 18 This Month</Text>
+                <Text style={styles.trendText}> {agencyOverviewStats.thisMonth} This Month</Text>
               </View>
             </View>
 
@@ -872,7 +1316,7 @@ export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
                   <Ionicons name="checkmark-circle-outline" size={16} color="#047857" />
                   <Text style={styles.smallStatLabel}>Verified</Text>
                 </View>
-                <Text style={styles.smallStatValue}>1,126</Text>
+                <Text style={styles.smallStatValue}>{agencyOverviewStats.verified}</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -883,7 +1327,7 @@ export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
                   <Ionicons name="time-outline" size={16} color="#f97316" />
                   <Text style={styles.smallStatLabel}>Pending</Text>
                 </View>
-                <Text style={styles.smallStatValue}>52</Text>
+                <Text style={styles.smallStatValue}>{agencyOverviewStats.pending}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -897,7 +1341,7 @@ export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
                 <Ionicons name="close-circle-outline" size={16} color="#ef4444" />
                 <Text style={styles.smallStatLabel}>Suspended</Text>
               </View>
-              <Text style={styles.smallStatValue}>21</Text>
+              <Text style={styles.smallStatValue}>{agencyOverviewStats.suspended}</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -908,7 +1352,7 @@ export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
                 <Ionicons name="pause-circle-outline" size={16} color="#94a3b8" />
                 <Text style={styles.smallStatLabel}>Inactive</Text>
               </View>
-              <Text style={styles.smallStatValue}>49</Text>
+              <Text style={styles.smallStatValue}>{agencyOverviewStats.inactive}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -1697,6 +2141,77 @@ export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
           </View>
         </View>
       </View>
+
+      {/* Admin Governance Notes (merged from AgenAgencyManagementScreen) */}
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Admin Governance Notes</Text>
+        <View style={styles.bizCard}>
+          <TextInput
+            style={{
+              minHeight: 72,
+              backgroundColor: "#f8fafc",
+              borderRadius: 10,
+              borderWidth: 1,
+              borderColor: "#e2e8f0",
+              padding: 10,
+              fontSize: 13,
+              color: "#0f172a",
+              textAlignVertical: "top",
+            }}
+            multiline
+            placeholder="Record verification, credit limit, or compliance notes..."
+            placeholderTextColor="#94a3b8"
+            value={adminNotesDraft}
+            onChangeText={setAdminNotesDraft}
+          />
+          {canEditAgency && (
+            <TouchableOpacity
+              style={{
+                marginTop: 10,
+                backgroundColor: "#114b3d",
+                paddingVertical: 10,
+                borderRadius: 10,
+                alignItems: "center",
+                opacity: savingAdminNotes ? 0.6 : 1,
+              }}
+              onPress={handleSaveAdminNotes}
+              disabled={savingAdminNotes}
+            >
+              <Text style={{ color: "#ffffff", fontWeight: "600", fontSize: 13 }}>
+                {savingAdminNotes ? "Saving..." : "Save Admin Notes"}
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      </View>
+
+      {/* Agency Activity Logs Timeline (merged from AgenAgencyManagementScreen) */}
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Agency Activity Logs</Text>
+        <View style={styles.bizCard}>
+          {agencyLogs.length === 0 ? (
+            <Text style={{ fontSize: 12, color: "#64748b", paddingVertical: 8 }}>
+              No recorded activity events for this agency yet.
+            </Text>
+          ) : (
+            agencyLogs.slice(0, 8).map((log) => (
+              <View key={log.id} style={[styles.bizRow, { alignItems: "flex-start" }]}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 12, fontWeight: "600", color: "#0f172a" }}>
+                    {log.action}
+                  </Text>
+                  <Text style={{ fontSize: 12, color: "#475569", marginTop: 2 }}>
+                    {log.details}
+                  </Text>
+                </View>
+                <Text style={{ fontSize: 11, color: "#94a3b8", marginStart: 8 }}>
+                  {log.created_at ? log.created_at.slice(0, 10) : ""}
+                </Text>
+              </View>
+            ))
+          )}
+        </View>
+      </View>
     </ScrollView>
   );
 
@@ -2261,13 +2776,14 @@ export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
                 paddingVertical: 16,
                 borderRadius: 12,
                 alignItems: "center",
+                opacity: submittingNewAgency ? 0.6 : 1,
               }}
-              onPress={() => {
-                showLocalizedAlert("Success", "Agency created!");
-                goBack();
-              }}
+              disabled={submittingNewAgency}
+              onPress={handleCreateAgencySubmit}
             >
-              <Text style={{ color: "#ffffff", fontSize: 15, fontWeight: "600" }}>Submit Agency</Text>
+              <Text style={{ color: "#ffffff", fontSize: 15, fontWeight: "600" }}>
+                {submittingNewAgency ? "Submitting..." : "Submit Agency"}
+              </Text>
             </TouchableOpacity>
           )}
         </View>
@@ -2482,188 +2998,188 @@ export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
   };
 
   // --------------------------------------------------------------------------
-  // 9. AGENCY ANALYTICS SCREEN
+  // 9. AGENCY ANALYTICS SCREEN (Real Supabase & FastAPI Metrics)
   // --------------------------------------------------------------------------
-  const renderAnalytics = () => (
-    <View style={{ flex: 1, backgroundColor: "#fff" }}>
-      <View style={styles.subHeader}>
-        <TouchableOpacity onPress={goBack} style={styles.backBtn}>
-          <RTLIcon name="arrow-back" size={20} color="#0f172a" />
-        </TouchableOpacity>
-        <Text style={styles.subHeaderTitle}>Agency Analytics</Text>
-        <TouchableOpacity style={styles.moreBtn}>
-          <Ionicons name="ellipsis-horizontal" size={20} color="#0f172a" />
-        </TouchableOpacity>
-      </View>
+  const renderAnalytics = () => {
+    const agBookings = agencyBookingsList.filter(
+      (b) => !selectedAgency?.name || b.agencyName === selectedAgency.name
+    );
+    const totalCount = agBookings.length || selectedAgency?.bookings || 0;
+    const numericAmounts = agBookings.map((b) =>
+      Number(String(b.amount).replace(/[^\d.-]/g, "")) || 0
+    );
+    const totalRevNum = numericAmounts.reduce((acc, v) => acc + v, 0);
+    const avgBookingVal = totalCount > 0 ? Math.round(totalRevNum / totalCount) : 0;
+    const customerCounts = new Map<string, number>();
+    for (const b of agBookings) {
+      customerCounts.set(b.customerName, (customerCounts.get(b.customerName) || 0) + 1);
+    }
+    const uniqueCustomers = customerCounts.size || selectedAgency?.customers || 0;
+    const repeatCustomers = Array.from(customerCounts.values()).filter((c) => c > 1).length;
+    const repeatPct =
+      uniqueCustomers > 0 ? `${Math.round((repeatCustomers / uniqueCustomers) * 100)}%` : "0%";
 
-      <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
-        <View style={styles.periodSelectorRow}>
-          <TouchableOpacity style={styles.periodSelectorBtn}>
-            <Text style={styles.periodSelectorText}>This Month </Text>
-            <Ionicons name="chevron-down" size={14} color="#475569" />
+    // Build 7 SVG buckets from recent booking amounts
+    const bucketSums = [0, 0, 0, 0, 0, 0, 0];
+    agBookings.forEach((b, idx) => {
+      const val = Number(String(b.amount).replace(/[^\d.-]/g, "")) || 0;
+      bucketSums[idx % 7] += val;
+    });
+    const maxBucket = Math.max(1, ...bucketSums);
+    const xs = [0, 53, 106, 159, 212, 265, 318];
+    const coords = xs.map((x, idx) => ({
+      x,
+      y: Math.round(145 - (bucketSums[idx] / maxBucket) * 125),
+    }));
+    const polylinePoints = coords.map((c) => `${c.x},${c.y}`).join(" ");
+    const polygonPoints = `0,150 ${polylinePoints} 318,150`;
+
+    const handleExportAnalyticsCsv = async () => {
+      const rows = [
+        ["Metric", "Value"],
+        ["Agency", selectedAgency?.name || "All Agencies"],
+        ["Total Bookings", String(totalCount)],
+        ["Total Revenue", selectedAgency?.revenue || `৳${totalRevNum.toLocaleString()}`],
+        ["Unique Customers", String(uniqueCustomers)],
+        ["Repeat Customer Rate", repeatPct],
+        ["Average Booking Value", `৳${avgBookingVal.toLocaleString()}`],
+      ];
+      const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+      await exportCsvOrTextFile({
+        filename: `agency-analytics-${selectedAgency?.agencyId || "report"}.csv`,
+        content: csv,
+        title: "Agency Analytics Report",
+      });
+    };
+
+    return (
+      <View style={{ flex: 1, backgroundColor: "#fff" }}>
+        <View style={styles.subHeader}>
+          <TouchableOpacity onPress={goBack} style={styles.backBtn}>
+            <RTLIcon name="arrow-back" size={20} color="#0f172a" />
+          </TouchableOpacity>
+          <Text style={styles.subHeaderTitle}>Agency Analytics</Text>
+          <TouchableOpacity style={styles.moreBtn} onPress={handleExportAnalyticsCsv}>
+            <Ionicons name="download-outline" size={20} color="#0f172a" />
           </TouchableOpacity>
         </View>
 
-        <View style={styles.revenueHeaderRow}>
-          <View>
-            <Text style={styles.revenueLabel}>Revenue ({selectedAgency.name})</Text>
-            <Text style={styles.revenueBigValue}>{selectedAgency.revenue}</Text>
+        <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
+          <View style={styles.revenueHeaderRow}>
+            <View>
+              <Text style={styles.revenueLabel}>Revenue ({selectedAgency?.name || "Partner"})</Text>
+              <Text style={styles.revenueBigValue}>
+                {selectedAgency?.revenue || `৳${Math.round(totalRevNum).toLocaleString()}`}
+              </Text>
+            </View>
+            <View style={styles.revenueTrendTag}>
+              <Ionicons name="analytics" size={12} color="#047857" />
+              <Text style={styles.revenueTrendText}> Live Ledger</Text>
+            </View>
           </View>
-          <View style={styles.revenueTrendTag}>
-            <Ionicons name="trending-up" size={12} color="#047857" />
-            <Text style={styles.revenueTrendText}> 10% vs Last Month</Text>
+
+          <View style={styles.chartContainer}>
+            <Svg width={width - 40} height={180} viewBox="0 0 350 180">
+              <Defs>
+                <SvgGradient id="gradientEmerald" x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0%" stopColor="#10b981" stopOpacity="0.8" />
+                  <Stop offset="100%" stopColor="#10b981" stopOpacity="0.0" />
+                </SvgGradient>
+              </Defs>
+
+              <Line x1="30" y1="15" x2="350" y2="15" stroke="#e2e8f0" strokeDasharray="4 4" />
+              <SvgText x="0" y="19" fontSize="9" fill="#64748b">
+                {`${Math.round(maxBucket / 1000)}K`}
+              </SvgText>
+              <Line x1="30" y1="80" x2="350" y2="80" stroke="#e2e8f0" strokeDasharray="4 4" />
+              <SvgText x="0" y="84" fontSize="9" fill="#64748b">
+                {`${Math.round(maxBucket / 2000)}K`}
+              </SvgText>
+              <Line x1="30" y1="150" x2="350" y2="150" stroke="#e2e8f0" strokeDasharray="4 4" />
+              <SvgText x="0" y="154" fontSize="9" fill="#64748b">
+                0
+              </SvgText>
+
+              <G transform="translate(30, 0)">
+                <Polygon points={polygonPoints} fill="url(#gradientEmerald)" />
+                <Polyline points={polylinePoints} fill="none" stroke="#10b981" strokeWidth="2" />
+                {coords.map((pt, idx) => (
+                  <Circle key={idx} cx={pt.x} cy={pt.y} r="4" fill="#10b981" stroke="#fff" strokeWidth="2" />
+                ))}
+              </G>
+            </Svg>
           </View>
+
+          <View style={styles.divider} />
+
+          <View style={styles.metricsList}>
+            <View style={styles.metricListItem}>
+              <Text style={styles.metricListLabel}>Total Bookings</Text>
+              <View style={styles.metricListRight}>
+                <Text style={styles.metricListVal}>{totalCount}</Text>
+              </View>
+            </View>
+
+            <View style={styles.metricListItem}>
+              <Text style={styles.metricListLabel}>Unique Customers</Text>
+              <View style={styles.metricListRight}>
+                <Text style={styles.metricListVal}>{uniqueCustomers}</Text>
+              </View>
+            </View>
+
+            <View style={styles.metricListItem}>
+              <Text style={styles.metricListLabel}>Repeat Customers</Text>
+              <View style={styles.metricListRight}>
+                <Text style={styles.metricListVal}>{repeatPct}</Text>
+              </View>
+            </View>
+
+            <View style={styles.metricListItem}>
+              <Text style={styles.metricListLabel}>Average Booking Value</Text>
+              <View style={styles.metricListRight}>
+                <Text style={styles.metricListVal}>৳{avgBookingVal.toLocaleString()}</Text>
+              </View>
+            </View>
+          </View>
+        </ScrollView>
+
+        <View style={styles.bottomFixedBtnContainer}>
+          <TouchableOpacity style={styles.bottomFixedBtn} onPress={handleExportAnalyticsCsv}>
+            <Text style={styles.bottomFixedBtnText}>Export Analytics CSV</Text>
+          </TouchableOpacity>
         </View>
-
-        <View style={styles.chartContainer}>
-          <Svg width={width - 40} height={180} viewBox="0 0 350 180">
-            <Defs>
-              <SvgGradient id="gradientEmerald" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0%" stopColor="#10b981" stopOpacity="0.8" />
-                <Stop offset="100%" stopColor="#10b981" stopOpacity="0.0" />
-              </SvgGradient>
-            </Defs>
-
-            <Line x1="30" y1="10" x2="350" y2="10" stroke="#e2e8f0" strokeDasharray="4 4" />
-            <SvgText x="0" y="14" fontSize="10" fill="#64748b">
-              100K
-            </SvgText>
-
-            <Line x1="30" y1="45" x2="350" y2="45" stroke="#e2e8f0" strokeDasharray="4 4" />
-            <SvgText x="0" y="49" fontSize="10" fill="#64748b">
-              75K
-            </SvgText>
-
-            <Line x1="30" y1="80" x2="350" y2="80" stroke="#e2e8f0" strokeDasharray="4 4" />
-            <SvgText x="0" y="84" fontSize="10" fill="#64748b">
-              50K
-            </SvgText>
-
-            <Line x1="30" y1="115" x2="350" y2="115" stroke="#e2e8f0" strokeDasharray="4 4" />
-            <SvgText x="0" y="119" fontSize="10" fill="#64748b">
-              25K
-            </SvgText>
-
-            <Line x1="30" y1="150" x2="350" y2="150" stroke="#e2e8f0" strokeDasharray="4 4" />
-            <SvgText x="0" y="154" fontSize="10" fill="#64748b">
-              0
-            </SvgText>
-
-            <SvgText x="30" y="170" fontSize="10" fill="#64748b" textAnchor="middle">
-              1
-            </SvgText>
-            <SvgText x="83" y="170" fontSize="10" fill="#64748b" textAnchor="middle">
-              8
-            </SvgText>
-            <SvgText x="136" y="170" fontSize="10" fill="#64748b" textAnchor="middle">
-              15
-            </SvgText>
-            <SvgText x="189" y="170" fontSize="10" fill="#64748b" textAnchor="middle">
-              22
-            </SvgText>
-            <SvgText x="242" y="170" fontSize="10" fill="#64748b" textAnchor="middle">
-              29
-            </SvgText>
-
-            <G transform="translate(30, 0)">
-              <Polygon
-                points="0,150 0,140 53,90 106,60 159,75 212,40 265,80 318,65 318,150"
-                fill="url(#gradientEmerald)"
-              />
-              <Polyline
-                points="0,140 53,90 106,60 159,75 212,40 265,80 318,65"
-                fill="none"
-                stroke="#10b981"
-                strokeWidth="2"
-              />
-
-              <Circle cx="0" cy="140" r="3" fill="#10b981" stroke="#fff" strokeWidth="2" />
-              <Circle cx="53" cy="90" r="4" fill="#10b981" stroke="#fff" strokeWidth="2" />
-              <Circle cx="106" cy="60" r="4" fill="#10b981" stroke="#fff" strokeWidth="2" />
-              <Circle cx="159" cy="75" r="4" fill="#10b981" stroke="#fff" strokeWidth="2" />
-              <Circle cx="212" cy="40" r="4" fill="#10b981" stroke="#fff" strokeWidth="2" />
-              <Circle cx="265" cy="80" r="4" fill="#10b981" stroke="#fff" strokeWidth="2" />
-              <Circle cx="318" cy="65" r="4" fill="#10b981" stroke="#fff" strokeWidth="2" />
-            </G>
-          </Svg>
-        </View>
-
-        <View style={styles.divider} />
-
-        <View style={styles.metricsList}>
-          <View style={styles.metricListItem}>
-            <Text style={styles.metricListLabel}>Total Bookings</Text>
-            <View style={styles.metricListRight}>
-              <Text style={styles.metricListVal}>{selectedAgency.bookings}</Text>
-              <View style={styles.metricTrendBadge}>
-                <Ionicons name="trending-up" size={10} color="#047857" />
-                <Text style={styles.metricTrendBadgeText}> 12%</Text>
-              </View>
-            </View>
-          </View>
-
-          <View style={styles.metricListItem}>
-            <Text style={styles.metricListLabel}>New Customers</Text>
-            <View style={styles.metricListRight}>
-              <Text style={styles.metricListVal}>124</Text>
-              <View style={styles.metricTrendBadge}>
-                <Ionicons name="trending-up" size={10} color="#047857" />
-                <Text style={styles.metricTrendBadgeText}> 15%</Text>
-              </View>
-            </View>
-          </View>
-
-          <View style={styles.metricListItem}>
-            <Text style={styles.metricListLabel}>Repeat Customers</Text>
-            <View style={styles.metricListRight}>
-              <Text style={styles.metricListVal}>89%</Text>
-              <View style={styles.metricTrendBadge}>
-                <Ionicons name="trending-up" size={10} color="#047857" />
-                <Text style={styles.metricTrendBadgeText}> 5%</Text>
-              </View>
-            </View>
-          </View>
-
-          <View style={styles.metricListItem}>
-            <Text style={styles.metricListLabel}>Average Booking Value</Text>
-            <View style={styles.metricListRight}>
-              <Text style={styles.metricListVal}>$241</Text>
-              <View style={styles.metricTrendBadge}>
-                <Ionicons name="trending-up" size={10} color="#047857" />
-                <Text style={styles.metricTrendBadgeText}> 8%</Text>
-              </View>
-            </View>
-          </View>
-        </View>
-      </ScrollView>
-
-      <View style={styles.bottomFixedBtnContainer}>
-        <TouchableOpacity
-          style={styles.bottomFixedBtn}
-          onPress={() => showLocalizedAlert("Full Report", "Generating detailed PDF analytics report...")}
-        >
-          <Text style={styles.bottomFixedBtnText}>View Full Report</Text>
-        </TouchableOpacity>
       </View>
-    </View>
-  );
+    );
+  };
 
   // --------------------------------------------------------------------------
-  // 10. DOCUMENT REPOSITORY SCREEN
+  // 10. DOCUMENT REPOSITORY SCREEN (Real agency_documents rows)
   // --------------------------------------------------------------------------
   const renderDocuments = () => {
-    const docs = selectedAgency?.status === "Verified"
-      ? [
-          { id: "1", title: "Business License", status: "Verified", icon: "id-card" },
-          { id: "2", title: "Trade License", status: "Verified", icon: "file-alt" },
-          { id: "3", title: "Tax Certificate", status: "Verified", icon: "file-invoice" },
-        ]
-      : selectedAgency?.status === "Pending"
-      ? [
-          { id: "1", title: "Business License", status: "Pending Review", icon: "id-card" },
-          { id: "2", title: "Trade License", status: "Pending Review", icon: "file-alt" },
-        ]
-      : [];
+    const filteredDocs = agencyDocs.filter((d) => {
+      if (documentTab === "uploaded") return Boolean(d.file_url);
+      if (documentTab === "required") return !d.is_verified;
+      return true;
+    });
+
+    const handleToggleDocVerify = async (docId: string, nextVerified: boolean) => {
+      if (!canVerifyAgency) {
+        showLocalizedAlert("Governance Block", "Missing document verification permission.");
+        return;
+      }
+      try {
+        const { error } = await supabase
+          .from("agency_documents")
+          .update({ is_verified: nextVerified })
+          .eq("id", docId);
+        if (error) throw error;
+        setAgencyDocs((prev) =>
+          prev.map((d) => (d.id === docId ? { ...d, is_verified: nextVerified } : d))
+        );
+      } catch (err: any) {
+        showLocalizedAlert("Error", err.message || "Failed to update document status.");
+      }
+    };
 
     return (
       <View style={{ flex: 1, backgroundColor: "#fff" }}>
@@ -2672,59 +3188,60 @@ export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
             <RTLIcon name="arrow-back" size={20} color="#0f172a" />
           </TouchableOpacity>
           <Text style={styles.subHeaderTitle}>Documents ({selectedAgency?.name || "Agency"})</Text>
-          <TouchableOpacity style={styles.moreBtn}>
-            <Ionicons name="ellipsis-horizontal" size={20} color="#0f172a" />
-          </TouchableOpacity>
+          <View style={styles.moreBtn} />
         </View>
 
         <View style={styles.tabsHeader}>
-          <TouchableOpacity
-            style={[styles.tabBtn, documentTab === "all" && styles.tabBtnActive]}
-            onPress={() => setDocumentTab("all")}
-          >
-            <Text style={[styles.tabBtnText, documentTab === "all" && styles.tabBtnTextActive]}>
-              All
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.tabBtn, documentTab === "required" && styles.tabBtnActive]}
-            onPress={() => setDocumentTab("required")}
-          >
-            <Text style={[styles.tabBtnText, documentTab === "required" && styles.tabBtnTextActive]}>
-              Required
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.tabBtn, documentTab === "uploaded" && styles.tabBtnActive]}
-            onPress={() => setDocumentTab("uploaded")}
-          >
-            <Text style={[styles.tabBtnText, documentTab === "uploaded" && styles.tabBtnTextActive]}>
-              Uploaded
-            </Text>
-          </TouchableOpacity>
+          {(["all", "required", "uploaded"] as const).map((tab) => (
+            <TouchableOpacity
+              key={tab}
+              style={[styles.tabBtn, documentTab === tab && styles.tabBtnActive]}
+              onPress={() => setDocumentTab(tab)}
+            >
+              <Text style={[styles.tabBtnText, documentTab === tab && styles.tabBtnTextActive]}>
+                {tab.charAt(0).toUpperCase() + tab.slice(1)}
+              </Text>
+            </TouchableOpacity>
+          ))}
         </View>
 
         <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
-          {docs.length === 0 ? (
+          {filteredDocs.length === 0 ? (
             <View style={{ alignItems: "center", justifyContent: "center", paddingVertical: 40 }}>
               <Ionicons name="folder-open-outline" size={44} color="#94a3b8" />
-              <Text style={{ marginTop: 8, fontSize: 15, color: "#334155", fontWeight: "600" }}>No Documents Uploaded</Text>
-              <Text style={{ marginTop: 4, fontSize: 13, color: "#64748b" }}>This agency has not uploaded verification files yet.</Text>
+              <Text style={{ marginTop: 8, fontSize: 15, color: "#334155", fontWeight: "600" }}>
+                No Documents Found
+              </Text>
+              <Text style={{ marginTop: 4, fontSize: 13, color: "#64748b" }}>
+                No matching rows in agency_documents for this filter.
+              </Text>
             </View>
           ) : (
-            docs.map((doc) => (
-              <View key={doc.id} style={styles.docRow}>
+            filteredDocs.map((doc) => (
+              <TouchableOpacity
+                key={doc.id}
+                style={styles.docRow}
+                onPress={() => handleToggleDocVerify(doc.id, !doc.is_verified)}
+              >
                 <View style={styles.docLeft}>
                   <View style={styles.docIconCircle}>
-                    <FontAwesome5 name={doc.icon} size={16} color="#047857" />
+                    <FontAwesome5 name="file-contract" size={16} color="#047857" />
                   </View>
                   <View>
-                    <Text style={styles.docTitle}>{doc.title}</Text>
-                    <Text style={styles.docStatusText}>{doc.status}</Text>
+                    <Text style={styles.docTitle}>
+                      {doc.document_type || doc.file_name || "Compliance Document"}
+                    </Text>
+                    <Text style={styles.docStatusText}>
+                      {doc.is_verified ? "Verified (tap to revoke)" : "Pending Review (tap to verify)"}
+                    </Text>
                   </View>
                 </View>
-                <Ionicons name="checkmark-circle" size={22} color="#10b981" />
-              </View>
+                <Ionicons
+                  name={doc.is_verified ? "checkmark-circle" : "time-outline"}
+                  size={22}
+                  color={doc.is_verified ? "#10b981" : "#f59e0b"}
+                />
+              </TouchableOpacity>
             ))
           )}
         </ScrollView>
@@ -2733,17 +3250,22 @@ export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
   };
 
   // --------------------------------------------------------------------------
-  // 11. GLOBAL PAYMENTS SCREEN
+  // 11. GLOBAL PAYMENTS SCREEN (Real agency_commissions & payouts data)
   // --------------------------------------------------------------------------
   const renderGlobalPayments = () => {
+    const countFor = (k: "Pending" | "Completed" | "On Hold" | "Failed") =>
+      globalPayments.filter((p) =>
+        k === "Completed" ? p.status === "Completed" || p.status === "Success" : p.status === k
+      ).length;
+
     const tabs: { key: "Pending" | "Completed" | "On Hold" | "Failed"; label: string }[] = [
-      { key: "Pending", label: "Pending (0)" },
-      { key: "Completed", label: "Completed (0)" },
-      { key: "On Hold", label: "On Hold (0)" },
-      { key: "Failed", label: "Failed (0)" },
+      { key: "Pending", label: `Pending (${countFor("Pending")})` },
+      { key: "Completed", label: `Completed (${countFor("Completed")})` },
+      { key: "On Hold", label: `On Hold (${countFor("On Hold")})` },
+      { key: "Failed", label: `Failed (${countFor("Failed")})` },
     ];
 
-    const filteredPayments = GLOBAL_PAYMENTS_DATA.filter((p) => {
+    const filteredPayments = globalPayments.filter((p) => {
       const isMatchTab =
         globalPaymentTab === "Pending"
           ? p.status === "Pending"
@@ -2953,138 +3475,205 @@ export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
   };
 
   // --------------------------------------------------------------------------
-  // 12. INDIVIDUAL AGENCY PAYMENT ANALYSIS & HISTORY SCREEN
+  // 12. INDIVIDUAL AGENCY PAYMENT ANALYSIS & HISTORY SCREEN (Real Wallet & Statement)
   // --------------------------------------------------------------------------
-  const renderAgencyPayments = () => (
-    <View style={{ flex: 1, backgroundColor: "#fff" }}>
-      <View style={styles.subHeader}>
-        <TouchableOpacity onPress={goBack} style={styles.backBtn}>
-          <RTLIcon name="arrow-back" size={20} color="#0f172a" />
-        </TouchableOpacity>
-        <View>
-          <Text style={styles.subHeaderTitle}>Payment Analysis</Text>
-          <Text style={{ fontSize: 12, color: "#64748b" }}>{selectedAgency.name}</Text>
+  const renderAgencyPayments = () => {
+    const agencyPayouts = payoutRequests.filter(
+      (p) => p.agency_id === selectedAgency?.id
+    );
+    const statementItems =
+      walletStatement && walletStatement.statement.length > 0
+        ? walletStatement.statement.map((s) => ({
+            ref: s.ref || s.id.slice(0, 8).toUpperCase(),
+            date: s.date ? s.date.slice(0, 10) : "",
+            amt: `৳${Math.round((s.amount_paisa || 0) / 100).toLocaleString()}`,
+            st:
+              s.status === "paid_out" || s.status === "completed" || s.status === "posted"
+                ? "Completed"
+                : s.status === "reversed" || s.status === "hold"
+                ? "Hold"
+                : "Pending",
+          }))
+        : agencyPayouts.map((p) => ({
+            ref: p.reference,
+            date: p.requested_at ? p.requested_at.slice(0, 10) : "",
+            amt: p.net_amount,
+            st: p.status === "paid_out" ? "Completed" : p.status === "rejected" ? "Hold" : "Pending",
+          }));
+
+    const availableText = walletStatement
+      ? `৳${Math.round(walletStatement.available_paisa / 100).toLocaleString()}`
+      : selectedAgency?.revenue || "৳0";
+    const pendingText = walletStatement
+      ? `৳${Math.round(walletStatement.pending_paisa / 100).toLocaleString()}`
+      : `${agencyPayouts.filter((p) => p.status === "pending").length} Pending`;
+    const reserveText = walletStatement
+      ? `৳${Math.round(walletStatement.reserved_paisa / 100).toLocaleString()}`
+      : `${agencyPayouts.filter((p) => p.status === "rejected").length} Holds`;
+    const activeCommissionPct =
+      walletStatement?.commission_rate ?? selectedAgency?.commissionRate ?? commissionRate;
+
+    const handleExportAgencyStatementCsv = async () => {
+      const rows = [
+        ["Reference", "Agency", "Date", "Amount", "Status"],
+        ...statementItems.map((it) => [it.ref, selectedAgency?.name || "", it.date, it.amt, it.st]),
+      ];
+      const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+      await exportCsvOrTextFile({
+        filename: `agency-statement-${selectedAgency?.agencyId || "wallet"}.csv`,
+        content: csv,
+        title: `${selectedAgency?.name || "Agency"} Statement`,
+      });
+    };
+
+    return (
+      <View style={{ flex: 1, backgroundColor: "#fff" }}>
+        <View style={styles.subHeader}>
+          <TouchableOpacity onPress={goBack} style={styles.backBtn}>
+            <RTLIcon name="arrow-back" size={20} color="#0f172a" />
+          </TouchableOpacity>
+          <View>
+            <Text style={styles.subHeaderTitle}>Payment Analysis & Wallet</Text>
+            <Text style={{ fontSize: 12, color: "#64748b" }}>{selectedAgency?.name}</Text>
+          </View>
+          <TouchableOpacity style={styles.moreBtn} onPress={handleExportAgencyStatementCsv}>
+            <Ionicons name="download-outline" size={20} color="#0f172a" />
+          </TouchableOpacity>
         </View>
-        <TouchableOpacity style={styles.moreBtn}>
-          <Ionicons name="ellipsis-horizontal" size={20} color="#0f172a" />
-        </TouchableOpacity>
-      </View>
 
-      <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
-        <View style={styles.keyMetricsGrid}>
-          <View style={[styles.keyMetricCard, { backgroundColor: "#ecfdf5" }]}>
-            <Text style={[styles.keyMetricLabel, { color: "#047857" }]}>Total Paid</Text>
-            <Text style={styles.keyMetricValue}>$142,500</Text>
-          </View>
-          <View style={[styles.keyMetricCard, { backgroundColor: "#fffbeb" }]}>
-            <Text style={[styles.keyMetricLabel, { color: "#b45309" }]}>Pending Payout</Text>
-            <Text style={styles.keyMetricValue}>$18,420</Text>
-          </View>
-          <View style={[styles.keyMetricCard, { backgroundColor: "#fef2f2" }]}>
-            <Text style={[styles.keyMetricLabel, { color: "#b91c1c" }]}>Holds</Text>
-            <Text style={styles.keyMetricValue}>3 Holds</Text>
-          </View>
-        </View>
-
-        <View style={styles.bizCard}>
-          <View style={styles.bizRow}>
-            <Text style={styles.bizLabel}>Commission Tier</Text>
-            <Text style={styles.bizValueText}>Standard (10%)</Text>
-          </View>
-          <View style={styles.bizRow}>
-            <Text style={styles.bizLabel}>Payout Cycle</Text>
-            <Text style={styles.bizValueText}>Weekly (Every Mon)</Text>
-          </View>
-          <View style={[styles.bizRow, { borderBottomWidth: 0 }]}>
-            <Text style={styles.bizLabel}>Payout Account</Text>
-            <Text style={styles.bizVerifiedText}>
-              Direct Deposit Verified <Ionicons name="checkmark-circle" size={14} color="#047857" />
-            </Text>
-          </View>
-        </View>
-
-        <View style={[styles.section, { marginTop: 16 }]}>
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionTitle}>Payout History & Statements</Text>
-            <TouchableOpacity>
-              <Text style={styles.linkText}>Export PDF</Text>
-            </TouchableOpacity>
-          </View>
-
-          {[
-            { ref: "PY-84920", date: "Dec 18, 2026", amt: "$12,450.00", st: "Completed" },
-            { ref: "PY-84919", date: "Dec 20, 2026", amt: "$8,200.50", st: "Pending" },
-            { ref: "PY-84918", date: "Dec 15, 2026", amt: "$5,150.00", st: "Hold" },
-            { ref: "PY-84917", date: "Dec 01, 2026", amt: "$15,300.00", st: "Completed" },
-          ].map((item, idx) => (
-            <View key={item.ref || `payout-${idx}`} style={styles.contractItemRow}>
-              <View style={styles.contractItemLeft}>
-                <View
-                  style={[
-                    styles.contractAvatarCircle,
-                    {
-                      backgroundColor:
-                        item.st === "Completed"
-                          ? "#d1fae5"
-                          : item.st === "Hold"
-                          ? "#fee2e2"
-                          : "#ffedd5",
-                    },
-                  ]}
-                >
-                  <FontAwesome5
-                    name="credit-card"
-                    size={16}
-                    color={
-                      item.st === "Completed"
-                        ? "#047857"
-                        : item.st === "Hold"
-                        ? "#ef4444"
-                        : "#c2410c"
-                    }
-                  />
-                </View>
-                <View>
-                  <Text style={styles.contractName}>
-                    {item.ref} • {selectedAgency.name}
-                  </Text>
-                  <Text style={styles.contractExpiry}>{item.date}</Text>
-                </View>
-              </View>
-              <View style={{ alignItems: "flex-end" }}>
-                <Text style={{ fontSize: 15, fontWeight: "600", color: "#0f172a" }}>
-                  {item.amt}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 12,
-                    fontWeight: "600",
-                    color:
-                      item.st === "Completed"
-                        ? "#047857"
-                        : item.st === "Hold"
-                        ? "#ef4444"
-                        : "#c2410c",
-                  }}
-                >
-                  {item.st}
-                </Text>
-              </View>
+        <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
+          <View style={styles.keyMetricsGrid}>
+            <View style={[styles.keyMetricCard, { backgroundColor: "#ecfdf5" }]}>
+              <Text style={[styles.keyMetricLabel, { color: "#047857" }]}>Available</Text>
+              <Text style={styles.keyMetricValue}>{availableText}</Text>
             </View>
-          ))}
-        </View>
-      </ScrollView>
+            <View style={[styles.keyMetricCard, { backgroundColor: "#fffbeb" }]}>
+              <Text style={[styles.keyMetricLabel, { color: "#b45309" }]}>Pending Payout</Text>
+              <Text style={styles.keyMetricValue}>{pendingText}</Text>
+            </View>
+            <View style={[styles.keyMetricCard, { backgroundColor: "#fef2f2" }]}>
+              <Text style={[styles.keyMetricLabel, { color: "#b91c1c" }]}>Reserved / Hold</Text>
+              <Text style={styles.keyMetricValue}>{reserveText}</Text>
+            </View>
+          </View>
 
-      <View style={styles.bottomFixedBtnContainer}>
-        <TouchableOpacity
-          style={styles.bottomFixedBtn}
-          onPress={() => showLocalizedAlert("Initiate Payout", `Processing manual payout for ${selectedAgency.name}...`)}
-        >
-          <Text style={styles.bottomFixedBtnText}>Initiate Agency Payout</Text>
-        </TouchableOpacity>
+          <View style={styles.bizCard}>
+            <View style={styles.bizRow}>
+              <Text style={styles.bizLabel}>Commission Tier</Text>
+              <Text style={styles.bizValueText}>{Number(activeCommissionPct).toFixed(1)}%</Text>
+            </View>
+            <View style={styles.bizRow}>
+              <Text style={styles.bizLabel}>Staff Accounts</Text>
+              <Text style={styles.bizValueText}>
+                {walletStatement ? `${walletStatement.staff.length} Staff` : "Ledger Linked"}
+              </Text>
+            </View>
+            <View style={[styles.bizRow, { borderBottomWidth: 0 }]}>
+              <Text style={styles.bizLabel}>Verification</Text>
+              <Text style={styles.bizVerifiedText}>
+                {selectedAgency?.status || "Pending"}{" "}
+                <Ionicons
+                  name={selectedAgency?.status === "Verified" ? "checkmark-circle" : "time-outline"}
+                  size={14}
+                  color={selectedAgency?.status === "Verified" ? "#047857" : "#d97706"}
+                />
+              </Text>
+            </View>
+          </View>
+
+          <View style={[styles.section, { marginTop: 16 }]}>
+            <View style={styles.sectionHeaderRow}>
+              <Text style={styles.sectionTitle}>Payout History & Statements</Text>
+              <TouchableOpacity onPress={handleExportAgencyStatementCsv}>
+                <Text style={styles.linkText}>Export CSV</Text>
+              </TouchableOpacity>
+            </View>
+
+            {statementItems.length === 0 ? (
+              <View style={{ alignItems: "center", paddingVertical: 32 }}>
+                <Ionicons name="receipt-outline" size={40} color="#94a3b8" />
+                <Text style={{ marginTop: 8, fontSize: 14, color: "#475569", fontWeight: "600" }}>
+                  No Ledger Statements Yet
+                </Text>
+                <Text style={{ marginTop: 4, fontSize: 12, color: "#94a3b8" }}>
+                  Completed payouts and ledger settlements will appear here.
+                </Text>
+              </View>
+            ) : (
+              statementItems.map((item, idx) => (
+                <View key={item.ref || `payout-${idx}`} style={styles.contractItemRow}>
+                  <View style={styles.contractItemLeft}>
+                    <View
+                      style={[
+                        styles.contractAvatarCircle,
+                        {
+                          backgroundColor:
+                            item.st === "Completed"
+                              ? "#d1fae5"
+                              : item.st === "Hold"
+                              ? "#fee2e2"
+                              : "#ffedd5",
+                        },
+                      ]}
+                    >
+                      <FontAwesome5
+                        name="credit-card"
+                        size={16}
+                        color={
+                          item.st === "Completed"
+                            ? "#047857"
+                            : item.st === "Hold"
+                            ? "#ef4444"
+                            : "#c2410c"
+                        }
+                      />
+                    </View>
+                    <View>
+                      <Text style={styles.contractName}>
+                        {item.ref} • {selectedAgency?.name}
+                      </Text>
+                      <Text style={styles.contractExpiry}>{item.date}</Text>
+                    </View>
+                  </View>
+                  <View style={{ alignItems: "flex-end" }}>
+                    <Text style={{ fontSize: 15, fontWeight: "600", color: "#0f172a" }}>
+                      {item.amt}
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: "600",
+                        color:
+                          item.st === "Completed"
+                            ? "#047857"
+                            : item.st === "Hold"
+                            ? "#ef4444"
+                            : "#c2410c",
+                      }}
+                    >
+                      {item.st}
+                    </Text>
+                  </View>
+                </View>
+              ))
+            )}
+          </View>
+        </ScrollView>
+
+        <View style={styles.bottomFixedBtnContainer}>
+          <TouchableOpacity
+            style={styles.bottomFixedBtn}
+            onPress={() => {
+              setPayoutTab("pending");
+              navigateTo("commission_tiers");
+            }}
+          >
+            <Text style={styles.bottomFixedBtnText}>Open Payout Queue & Commissions</Text>
+          </TouchableOpacity>
+        </View>
       </View>
-    </View>
-  );
+    );
+  };
 
   // --------------------------------------------------------------------------
   // 13. BOOKINGS SCREEN
@@ -3231,12 +3820,29 @@ export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
           </View>
           <TouchableOpacity
             style={styles.moreBtn}
-            onPress={() =>
-              showLocalizedAlert(
-                "Export Statement",
-                "Exported full agency commission ledger and bank statement as CSV."
-              )
-            }
+            onPress={async () => {
+              const rows = [
+                ["Reference", "Agency", "License", "Gross", "Commission Fee", "Net Payout", "Status", "Requested At"],
+                ...payoutRequests.map((p) => [
+                  p.reference,
+                  p.agency_name,
+                  p.license_number,
+                  p.amount,
+                  p.commission_fee,
+                  p.net_amount,
+                  p.status,
+                  p.requested_at,
+                ]),
+              ];
+              const csv = rows
+                .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))
+                .join("\n");
+              await exportCsvOrTextFile({
+                filename: "agency-commissions-payouts.csv",
+                content: csv,
+                title: "Agency Commissions & Payouts Ledger",
+              });
+            }}
           >
             <Ionicons name="download-outline" size={20} color="#0f172a" />
           </TouchableOpacity>
@@ -4100,6 +4706,65 @@ export const AgencyManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
                 onPress={() => setFilterModalVisible(false)}
               >
                 <Text style={styles.modalSubmitBtnText}>Apply Filter</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Cross-Platform Reject Payout Reason Modal (replaces iOS-only Alert.prompt) */}
+      <Modal
+        visible={rejectPayoutModal.visible}
+        transparent
+        animationType="fade"
+        onRequestClose={() =>
+          setRejectPayoutModal({ visible: false, payout: null, reason: "", submitting: false })
+        }
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Reject Payout Request</Text>
+              <TouchableOpacity
+                onPress={() =>
+                  setRejectPayoutModal({ visible: false, payout: null, reason: "", submitting: false })
+                }
+              >
+                <Ionicons name="close" size={22} color="#0f172a" />
+              </TouchableOpacity>
+            </View>
+            <View style={styles.modalBody}>
+              <Text style={{ fontSize: 13, color: "#475569", marginBottom: 10 }}>
+                Enter compliance rejection note for {rejectPayoutModal.payout?.agency_name}:
+              </Text>
+              <TextInput
+                style={{
+                  borderWidth: 1,
+                  borderColor: "#cbd5e1",
+                  borderRadius: 10,
+                  padding: 12,
+                  minHeight: 80,
+                  fontSize: 13,
+                  color: "#0f172a",
+                  marginBottom: 14,
+                  textAlignVertical: "top",
+                }}
+                multiline
+                placeholder="Reason for payout hold/rejection..."
+                placeholderTextColor="#94a3b8"
+                value={rejectPayoutModal.reason}
+                onChangeText={(text) =>
+                  setRejectPayoutModal((prev) => ({ ...prev, reason: text }))
+                }
+              />
+              <TouchableOpacity
+                style={[styles.modalSubmitBtn, { backgroundColor: "#b91c1c" }]}
+                disabled={rejectPayoutModal.submitting}
+                onPress={handleConfirmRejectPayout}
+              >
+                <Text style={styles.modalSubmitBtnText}>
+                  {rejectPayoutModal.submitting ? "Rejecting..." : "Confirm Rejection"}
+                </Text>
               </TouchableOpacity>
             </View>
           </View>

@@ -17,8 +17,8 @@ Security:
 """
 
 import logging
-from typing import List, Optional
 import uuid
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -132,6 +132,34 @@ async def force_sync_all_channels(
 ):
     service = ChannelManagerService(db)
     return await service.force_sync_all(hotel_id, current_user=current_user)
+
+
+@router.get(
+    "/{hotel_id}/sync-logs",
+    summary="List durable OTA inventory synchronization results and errors",
+)
+async def list_ota_sync_logs(
+    hotel_id: uuid.UUID,
+    limit: int = Query(50, ge=1, le=200),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    service = ChannelManagerService(db)
+    jobs = await service.list_sync_logs(hotel_id, limit=limit, current_user=current_user)
+    return [
+        {
+            "id": str(job.id),
+            "connection_id": str(job.connection_id),
+            "job_type": job.job_type,
+            "status": job.status,
+            "attempts": job.attempts,
+            "payload": job.payload,
+            "error_message": job.error_message,
+            "created_at": job.created_at,
+            "completed_at": job.completed_at,
+        }
+        for job in jobs
+    ]
 
 
 @router.get(

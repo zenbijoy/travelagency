@@ -30,8 +30,9 @@ import {
   StyleSheet,
   TouchableOpacity,
   TextInput,
-  Alert,
+  Share,
   Dimensions,
+  Platform,
   StatusBar,
   Image,
   Linking,
@@ -45,9 +46,11 @@ import {
 } from "@expo/vector-icons";
 import Svg, { Circle, G } from "react-native-svg";
 import { AdminUser } from "@/types/admin";
-import { supabase } from "@/utils/supabase";
-import { generateRealtimeChannelId, generateReferenceCode } from "@/utils/idGenerator";
+import { generateReferenceCode } from "@/utils/idGenerator";
 import { useEffect } from "react";
+import { hotelAdminService } from "@/services/hotelAdminService";
+import * as FileSystem from "expo-file-system/legacy";
+import * as Sharing from "expo-sharing";
 import {
   executeAdminCommand,
   VerifyHotelCommand,
@@ -116,6 +119,7 @@ export interface HotelItem {
 
 export interface RoomCategoryItem {
   id: string;
+  roomId: string;
   name: string;
   count: number;
   percentage: number;
@@ -145,13 +149,9 @@ export interface HotelBookingItem {
   checkIn: string;
   checkOut: string;
   totalPaid: string;
+  totalPrice: number;
   status: "Confirmed" | "Pending" | "Checked-In" | "Completed" | "Cancelled";
 }
-
-const INITIAL_HOTELS: HotelItem[] = [];
-const INITIAL_ROOM_CATEGORIES: RoomCategoryItem[] = [];
-const CONTRACTS_DATA: ContractItem[] = [];
-const SAMPLE_HOTEL_BOOKINGS: HotelBookingItem[] = [];
 
 export const HotelManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
   admin: propAdmin,
@@ -161,97 +161,71 @@ export const HotelManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
   const admin = propAdmin || rbacAdmin;
 
   useEffect(() => {
-    let isMounted = true;
-    async function loadHotelsFromSupabase() {
+    let active = true;
+    async function loadHotels() {
       try {
-        const { data, error } = await supabase
-          .from("hotels")
-          .select("*, hotel_rooms(*)")
-          .order("created_at", { ascending: false });
-
-        if (!error && data && data.length > 0 && isMounted) {
-          const mapped: HotelItem[] = data.map((h: any, idx: number) => ({
-            id: h.id,
-            hotelCode: h.slug?.toUpperCase().slice(0, 8) || `HTL-${100 + idx}`,
-            name: h.name,
-            image: h.image_url || "https://images.unsplash.com/photo-1566073771259-6a8506099945?w=800",
-            rating: parseFloat(String(h.average_rating || h.star_rating || 4.8)),
-            reviewsCount: h.total_reviews || 120,
-            status: "Active",
-            verifiedPartner: true,
-            location: `${h.city}, ${h.country || "Bangladesh"}`,
-            city: h.city || "Dhaka",
-            country: h.country || "Bangladesh",
-            address: h.address || `${h.city}, ${h.country}`,
-            starRating: Math.round(parseFloat(String(h.star_rating || 5))),
-            totalRooms: h.hotel_rooms?.length ? h.hotel_rooms.length * 20 : 60,
-            availableRooms: 35,
-            occupiedRooms: 20,
-            maintenanceRooms: 3,
-            blockedRooms: 2,
-            roomTypesCount: h.hotel_rooms?.length || 3,
-            amenitiesCount: Array.isArray(h.amenities) ? h.amenities.length : 8,
-            revenue: `${((parseFloat(String(h.base_price || 120)) * 420)).toLocaleString()}`,
-            occupancyRate: "82%",
-            bookingsCount: 420,
-            cancellationRate: "1.2%",
-            avgStay: "3.2 nights",
-            contractStatus: "Active",
-            contractExpiry: new Date(Date.now() + 365 * 24 * 3600 * 1000).toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" }),
-            licenseVerified: true,
-            insuranceValid: true,
-            taxRegistrationVerified: true,
-            ownerName: "Hospitality Management Group",
-            ownerPhone: "01863054816",
-            managerName: "General Operations Director",
-            managerPhone: "01711963652",
-          }));
-          setHotelsList(mapped);
-          setSelectedHotel(mapped[0]);
-        }
-
-        // 2. Load real hotel bookings from Supabase
-        const { data: hbData } = await supabase
-          .from("bookings")
-          .select("*, hotel:hotels(*), room:hotel_rooms(*)")
-          .order("created_at", { ascending: false });
-
-        if (hbData && hbData.length > 0 && isMounted) {
-          setHotelBookingsList(
-            hbData.map((b: any) => ({
-              id: b.id,
-              bookingRef: b.booking_reference || `BK-${b.id.slice(0, 6).toUpperCase()}`,
-              guestName: "Verified Guest",
-              hotelName: b.hotel?.name || "Hotel Reservation",
-              roomCategory: b.room?.room_type || "Deluxe Room",
-              checkIn: b.check_in_date || "Upcoming",
-              checkOut: b.check_out_date || "Upcoming",
-              totalPaid: `$${b.total_price || b.amount || 250}`,
-              status: b.status === "confirmed" ? "Confirmed" : (b.status === "checked_in" ? "Checked-In" : "Completed"),
-            }))
-          );
-        }
+        const data = await hotelAdminService.listHotels();
+        if (!active) return;
+        const mapped: HotelItem[] = data.map((hotel: any) => {
+          const status = hotel.status === "suspended"
+            ? "Suspended"
+            : hotel.status === "pending" ? "Pending" : "Active";
+          return {
+            id: String(hotel.id),
+            hotelCode: String(hotel.slug || hotel.id).slice(0, 8).toUpperCase(),
+            name: hotel.name,
+            image: hotel.hero_image || "",
+            rating: Number(hotel.star_rating || 0),
+            reviewsCount: Number(hotel.review_count || 0),
+            status,
+            verifiedPartner: hotel.status === "verified",
+            location: `${hotel.city}, ${hotel.country || "Bangladesh"}`,
+            city: hotel.city || "",
+            country: hotel.country || "Bangladesh",
+            address: hotel.address || "",
+            starRating: Number(hotel.star_rating || 0),
+            totalRooms: Number(hotel.rooms_count || 0),
+            availableRooms: 0,
+            occupiedRooms: 0,
+            maintenanceRooms: 0,
+            blockedRooms: 0,
+            roomTypesCount: Number(hotel.rooms_count || 0),
+            amenitiesCount: 0,
+            revenue: "0",
+            occupancyRate: "0%",
+            bookingsCount: Number(hotel.total_bookings || 0),
+            cancellationRate: "0%",
+            avgStay: "—",
+            contractStatus: "Pending",
+            contractExpiry: "—",
+            licenseVerified: false,
+            insuranceValid: false,
+            taxRegistrationVerified: false,
+            ownerName: hotel.contact_person || "",
+            ownerPhone: hotel.contact_phone || "",
+            managerName: hotel.contact_person || "",
+            managerPhone: hotel.contact_phone || "",
+          };
+        });
+        setHotelsList(mapped);
+        setSelectedHotel(mapped[0] || null as any);
       } catch (err) {
-        console.warn("HotelManagementScreen Supabase fetch:", err);
+        console.warn("Hotel management API fetch failed:", err);
+        showLocalizedAlert("Unable to load hotels", err instanceof Error ? err.message : "Please try again.");
       }
     }
-    loadHotelsFromSupabase();
-
-    const channel = supabase
-      .channel(generateRealtimeChannelId("admin-hotels"))
-      .on("postgres_changes", { event: "*", schema: "public", table: "hotels" }, () => {
-        loadHotelsFromSupabase();
-      })
-      .subscribe();
-
-    return () => {
-      isMounted = false;
-      supabase.removeChannel(channel);
-    };
+    void loadHotels();
+    return () => { active = false; };
   }, []);
   const [hotelsList, setHotelsList] = useState<HotelItem[]>([]);
   const [hotelBookingsList, setHotelBookingsList] = useState<HotelBookingItem[]>([]);
   const [roomCategories, setRoomCategories] = useState<RoomCategoryItem[]>([]);
+  const [hotelPricing, setHotelPricing] = useState<any[]>([]);
+  const [hotelPolicies, setHotelPolicies] = useState<Record<string, any>>({});
+  const [qualityAudits, setQualityAudits] = useState<any[]>([]);
+  const [contractDraft, setContractDraft] = useState({ contractNo: "", startDate: "", expiryDate: "", commissionRate: "", documentUrl: "" });
+  const [auditDraft, setAuditDraft] = useState("");
+  const [auditDueDate, setAuditDueDate] = useState("");
   const [currentScreen, setCurrentScreen] = useState<HotelSubScreenType>("dashboard");
   const [screenStack, setScreenStack] = useState<HotelSubScreenType[]>([]);
   const [selectedHotel, setSelectedHotel] = useState<HotelItem>(null as any);
@@ -262,8 +236,8 @@ export const HotelManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
   const [addStep, setAddStep] = useState<1 | 2 | 3 | 4>(1);
   const [formHotelName, setFormHotelName] = useState("");
   const [formHotelCode, setFormHotelCode] = useState("");
-  const [formCity, setFormCity] = useState("Dubai");
-  const [formCountry, setFormCountry] = useState("UAE");
+  const [formCity, setFormCity] = useState("Dhaka");
+  const [formCountry, setFormCountry] = useState("Bangladesh");
   const [formAddress, setFormAddress] = useState("");
   const [formTotalRooms, setFormTotalRooms] = useState("120");
   const [formOwnerName, setFormOwnerName] = useState("");
@@ -274,17 +248,87 @@ export const HotelManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
   const [editName, setEditName] = useState("");
   const [editLocation, setEditLocation] = useState("");
   const [editAddress, setEditAddress] = useState("");
-  const [editRoomsCount, setEditRoomsCount] = useState("");
   const [editOwnerName, setEditOwnerName] = useState("");
   const [editOwnerPhone, setEditOwnerPhone] = useState("");
 
   // Add Room Category State
   const [newRoomType, setNewRoomType] = useState("Deluxe Suite");
   const [newRoomCount, setNewRoomCount] = useState("25");
-  const [newRoomRate, setNewRoomRate] = useState("$320/night");
+  const [newRoomRate, setNewRoomRate] = useState("3200");
 
   // Suspend Reason State
   const [suspendReason, setSuspendReason] = useState("");
+
+  useEffect(() => {
+    if (!selectedHotel?.id) return;
+    let active = true;
+    async function loadSelectedHotelData() {
+      try {
+        const [hotel, rooms, pricing, policyData, reservations] = await Promise.all([
+          hotelAdminService.getHotel(selectedHotel.id),
+          hotelAdminService.listRooms(selectedHotel.id),
+          hotelAdminService.getPricing(selectedHotel.id),
+          hotelAdminService.getPolicies(selectedHotel.id),
+          hotelAdminService.listReservations(selectedHotel.id),
+        ]);
+        if (!active) return;
+        const policies = policyData.policies || {};
+        const categoryColors = ["#2563eb", "#8b5cf6", "#059669", "#f59e0b"];
+        const mappedRooms: RoomCategoryItem[] = rooms.map((room: any, index: number) => ({
+          id: String(room.id),
+          roomId: String(room.id),
+          name: room.name,
+          count: Number(room.inventory_count || 0),
+          percentage: 0,
+          rate: `${room.currency || "BDT"} ${Number(room.base_price_per_night || 0).toLocaleString()}/night`,
+          color: categoryColors[index % categoryColors.length],
+          bgColor: "#f8fafc",
+          iconName: "bed",
+        }));
+        const totalUnits = mappedRooms.reduce((sum, room) => sum + room.count, 0);
+        const mappedBookings: HotelBookingItem[] = reservations.map((booking: any) => ({
+          id: String(booking.id),
+          bookingRef: booking.booking_reference,
+          guestName: booking.guest_name || "Guest",
+          hotelName: hotel.name,
+          roomCategory: "Hotel room",
+          checkIn: booking.check_in || "—",
+          checkOut: booking.check_out || "—",
+          totalPaid: `${booking.currency || "BDT"} ${Number(booking.total_price || 0).toLocaleString()}`,
+          totalPrice: Number(booking.total_price || 0),
+          status: booking.hotel_status === "checked_in" || booking.status === "checked_in"
+            ? "Checked-In"
+            : booking.hotel_status === "checked_out" || booking.status === "completed"
+              ? "Completed"
+              : booking.status === "cancelled" ? "Cancelled" : "Confirmed",
+        }));
+        setHotelPricing(pricing);
+        setHotelPolicies(policies);
+        setQualityAudits(Array.isArray(policies.quality_audits) ? policies.quality_audits : []);
+        setRoomCategories(mappedRooms);
+        setHotelBookingsList(mappedBookings);
+        setSelectedHotel((current) => current?.id === hotel.id ? {
+          ...current,
+          name: hotel.name,
+          city: hotel.city,
+          country: hotel.country,
+          address: hotel.address || "",
+          image: hotel.hero_image || "",
+          totalRooms: totalUnits,
+          availableRooms: mappedRooms.reduce((sum, room) => sum + (room.count || 0), 0),
+          roomTypesCount: mappedRooms.length,
+          amenitiesCount: (hotel.amenities || []).length,
+          ownerName: policies.contact_person || current.ownerName,
+          ownerPhone: policies.contact_phone || current.ownerPhone,
+        } : current);
+      } catch (error) {
+        console.warn("Hotel inventory API fetch failed:", error);
+        showLocalizedAlert("Unable to load hotel details", error instanceof Error ? error.message : "Please try again.");
+      }
+    }
+    void loadSelectedHotelData();
+    return () => { active = false; };
+  }, [selectedHotel?.id]);
 
   const navigateTo = (screen: HotelSubScreenType, hotel?: HotelItem) => {
     setScreenStack((prev) => [...prev, currentScreen]);
@@ -293,7 +337,6 @@ export const HotelManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
       setEditName(hotel.name);
       setEditLocation(hotel.location);
       setEditAddress(hotel.address);
-      setEditRoomsCount(hotel.totalRooms.toString());
       setEditOwnerName(hotel.ownerName);
       setEditOwnerPhone(hotel.ownerPhone);
     }
@@ -307,6 +350,161 @@ export const HotelManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
       setCurrentScreen(prev);
     } else {
       setCurrentScreen("dashboard");
+    }
+  };
+
+  const handleSaveHotelProfile = async () => {
+    try {
+      const locationParts = editLocation.split(",").map((part) => part.trim());
+      const updated = await hotelAdminService.updateHotel(selectedHotel.id, {
+        name: editName.trim(),
+        city: locationParts[0] || selectedHotel.city,
+        country: locationParts[1] || selectedHotel.country,
+        address: editAddress.trim(),
+      });
+      await hotelAdminService.updatePolicies(selectedHotel.id, {
+        ...hotelPolicies,
+        contact_person: editOwnerName.trim(),
+        contact_phone: editOwnerPhone.trim(),
+      });
+      setSelectedHotel((current) => ({ ...current, name: updated.name, city: updated.city, address: updated.address || "" }));
+      setHotelsList((current) => current.map((item) => item.id === selectedHotel.id
+        ? { ...item, name: updated.name, city: updated.city, address: updated.address || "" }
+        : item));
+      setHotelPolicies((current) => ({ ...current, contact_person: editOwnerName.trim(), contact_phone: editOwnerPhone.trim() }));
+      showLocalizedAlert("Updated", "Hotel profile saved to the database.");
+      goBack();
+    } catch (error) {
+      showLocalizedAlert("Update failed", error instanceof Error ? error.message : "Could not save hotel profile.");
+    }
+  };
+
+  const handleCreateRoomCategory = async () => {
+    const inventoryCount = Number.parseInt(newRoomCount, 10);
+    const price = Number.parseFloat(newRoomRate.replace(/[^\d.]/g, ""));
+    if (!newRoomType.trim() || !Number.isInteger(inventoryCount) || inventoryCount < 0 || !Number.isFinite(price) || price <= 0) {
+      showLocalizedAlert("Invalid room details", "Enter a room name, non-negative inventory, and a valid nightly rate.");
+      return;
+    }
+    const normalized = newRoomType.toLowerCase();
+    const roomType = normalized.includes("suite") ? "suite" : normalized.includes("deluxe") ? "deluxe" : "standard";
+    try {
+      await hotelAdminService.createRoom(selectedHotel.id, {
+        name: newRoomType.trim(),
+        room_type: roomType,
+        base_price_per_night: price,
+        currency: "BDT",
+        inventory_count: Math.min(inventoryCount, 500),
+      });
+      const rooms = await hotelAdminService.listRooms(selectedHotel.id);
+      setRoomCategories(rooms.map((room: any, index: number) => ({
+        id: String(room.id),
+        roomId: String(room.id),
+        name: room.name,
+        count: Number(room.inventory_count || 0),
+        percentage: 0,
+        rate: `${room.currency || "BDT"} ${Number(room.base_price_per_night || 0).toLocaleString()}/night`,
+        color: ["#2563eb", "#8b5cf6", "#059669", "#f59e0b"][index % 4],
+        bgColor: "#f8fafc",
+        iconName: "bed",
+      })));
+      showLocalizedAlert("Room created", `'${newRoomType}' and its availability calendar were saved.`);
+      goBack();
+    } catch (error) {
+      showLocalizedAlert("Room creation failed", error instanceof Error ? error.message : "Could not save room inventory.");
+    }
+  };
+
+  const saveHotelPolicies = async (policies: Record<string, any>) => {
+    try {
+      const response = await hotelAdminService.updatePolicies(selectedHotel.id, policies);
+      setHotelPolicies(response.policies || policies);
+      return true;
+    } catch (error) {
+      showLocalizedAlert("Save failed", error instanceof Error ? error.message : "Could not save hotel policies.");
+      return false;
+    }
+  };
+
+  const handleAddPricingRule = async (rule: Record<string, unknown>) => {
+    try {
+      const rules = await hotelAdminService.updatePricing(selectedHotel.id, [...hotelPricing, rule]);
+      setHotelPricing(rules);
+      showLocalizedAlert("Rates saved", "Pricing rule persisted to hotel inventory.");
+      return true;
+    } catch (error) {
+      showLocalizedAlert("Pricing update failed", error instanceof Error ? error.message : "Could not save pricing rule.");
+      return false;
+    }
+  };
+
+  const applyBulkPricingRule = async (
+    ruleName: string,
+    ruleType: "weekend" | "seasonal" | "holiday" | "dynamic",
+    multiplier: number,
+    daysOfWeek: number[] = []
+  ) => {
+    const saved = await handleAddPricingRule({
+      rule_name: ruleName,
+      rule_type: ruleType,
+      multiplier,
+      flat_adjustment_bdt: 0,
+      days_of_week: daysOfWeek,
+      is_active: true,
+    });
+    if (saved) goBack();
+  };
+
+  const handleReservationAction = async (bookingId: string, action: "check_in" | "check_out" | "no_show") => {
+    try {
+      await hotelAdminService.reservationAction(selectedHotel.id, bookingId, action);
+      const reservations = await hotelAdminService.listReservations(selectedHotel.id);
+      setHotelBookingsList(reservations.map((booking: any) => ({
+        id: String(booking.id),
+        bookingRef: booking.booking_reference,
+        guestName: booking.guest_name || "Guest",
+        hotelName: selectedHotel.name,
+        roomCategory: "Hotel room",
+        checkIn: booking.check_in || "—",
+        checkOut: booking.check_out || "—",
+        totalPaid: `${booking.currency || "BDT"} ${Number(booking.total_price || 0).toLocaleString()}`,
+        totalPrice: Number(booking.total_price || 0),
+        status: booking.hotel_status === "checked_in" || booking.status === "checked_in"
+          ? "Checked-In" : booking.status === "completed" ? "Completed" : booking.status === "cancelled" ? "Cancelled" : "Confirmed",
+      })));
+      showLocalizedAlert("Reservation updated", `Reservation ${action.replace("_", " ")} recorded.`);
+    } catch (error) {
+      showLocalizedAlert("Reservation update failed", error instanceof Error ? error.message : "Could not update reservation.");
+    }
+  };
+
+  const handleDownloadVoucher = async (bookingId: string) => {
+    try {
+      const voucher = await hotelAdminService.downloadVoucher(selectedHotel.id, bookingId);
+      if (Platform.OS === "web") {
+        const url = URL.createObjectURL(voucher);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `hotel-voucher-${bookingId}.pdf`;
+        link.click();
+        URL.revokeObjectURL(url);
+        return;
+      }
+      const bytes = new Uint8Array(await voucher.arrayBuffer());
+      let binary = "";
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+      }
+      const base64 = typeof btoa === "function" ? btoa(binary) : Buffer.from(bytes).toString("base64");
+      const directory = FileSystem.cacheDirectory || FileSystem.documentDirectory;
+      if (!directory) throw new Error("No local directory is available for the voucher file.");
+      const fileUri = `${directory}hotel-voucher-${bookingId}.pdf`;
+      await FileSystem.writeAsStringAsync(fileUri, base64, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+      await Sharing.shareAsync(fileUri, { mimeType: "application/pdf" });
+    } catch (error) {
+      showLocalizedAlert("Voucher download failed", error instanceof Error ? error.message : "Please try again.");
     }
   };
 
@@ -360,70 +558,92 @@ export const HotelManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
     }
   };
 
-  const handleAddHotelSubmit = () => {
+  const handleAddHotelSubmit = async () => {
     if (!formHotelName.trim()) {
       showLocalizedAlert("Required Field", "Please enter the property name.");
       return;
     }
-    const newH: HotelItem = {
-      id: `h-${Date.now()}`,
-      hotelCode: formHotelCode || generateReferenceCode("HTL"),
-      name: formHotelName.trim(),
-      image: "https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=600&q=80",
-      rating: 5.0,
-      reviewsCount: 1,
-      status: "Pending",
-      verifiedPartner: false,
-      location: `${formCity}, ${formCountry}`,
-      city: formCity,
-      country: formCountry,
-      address: formAddress || `${formCity} Central Boulevard`,
-      starRating: 5,
-      totalRooms: parseInt(formTotalRooms) || 50,
-      availableRooms: parseInt(formTotalRooms) || 50,
-      occupiedRooms: 0,
-      maintenanceRooms: 0,
-      blockedRooms: 0,
-      roomTypesCount: 4,
-      amenitiesCount: 15,
-      revenue: "$0",
-      occupancyRate: "0%",
-      bookingsCount: 0,
-      cancellationRate: "0%",
-      avgStay: "2.0 Days",
-      contractStatus: "Pending",
-      contractExpiry: "Under Review",
-      licenseVerified: licenseUploaded,
-      insuranceValid: true,
-      taxRegistrationVerified: false,
-      ownerName: formOwnerName || "Property Owner",
-      ownerPhone: formOwnerPhone || "01863054816",
-      managerName: "Assigned Manager",
-      managerPhone: "01711963652",
-    };
-
-    // Persist to Supabase hotels table
-    supabase.from("hotels").insert([{
-      name: newH.name,
-      slug: (formHotelCode || newH.name.toLowerCase().replace(/\s+/g, '-')).slice(0, 50),
-      city: newH.city,
-      country: newH.country,
-      address: newH.address,
-      star_rating: newH.starRating,
-      base_price: 120,
-      image_url: newH.image,
-      amenities: ["Free WiFi", "Breakfast Included", "Swimming Pool", "Spa"],
-      is_featured: true
-    }]).then(({ error }) => {
-      if (error) console.warn("Supabase hotel insert:", error);
-    });
-
-    setHotelsList((prev) => [newH, ...prev]);
-    setFormHotelName("");
-    setFormHotelCode("");
-    setAddStep(1);
-    showLocalizedAlert("Success", `'${newH.name}' registered and sent for admin verification.`);
-    goBack();
+    try {
+      const created = await hotelAdminService.createHotel({
+        name: formHotelName.trim(),
+        slug: formHotelCode.trim() || generateReferenceCode("HTL").toLowerCase(),
+        city: formCity.trim(),
+        country: formCountry.trim(),
+        address: formAddress.trim() || undefined,
+        star_rating: 3,
+        policies: {
+          verification_status: "pending",
+          contact_person: formOwnerName.trim(),
+          contact_phone: formOwnerPhone.trim(),
+          license_uploaded: licenseUploaded,
+        },
+      });
+      const unitCount = Math.max(0, Number.parseInt(formTotalRooms, 10) || 0);
+      let inventoryError: unknown = null;
+      if (unitCount > 0) {
+        try {
+          await hotelAdminService.createRoom(created.id, {
+            name: "Standard Room",
+            room_type: "standard",
+            base_price_per_night: 3200,
+            currency: "BDT",
+            inventory_count: Math.min(unitCount, 500),
+          });
+        } catch (error) {
+          inventoryError = error;
+        }
+      }
+      const newH: HotelItem = {
+        id: String(created.id),
+        hotelCode: String(created.slug || created.id).slice(0, 8).toUpperCase(),
+        name: created.name,
+        image: created.hero_image || "",
+        rating: Number(created.star_rating || 3),
+        reviewsCount: Number(created.review_count || 0),
+        status: "Pending",
+        verifiedPartner: false,
+        location: `${created.city}, ${created.country}`,
+        city: created.city,
+        country: created.country,
+        address: created.address || "",
+        starRating: Number(created.star_rating || 3),
+        totalRooms: unitCount,
+        availableRooms: unitCount,
+        occupiedRooms: 0,
+        maintenanceRooms: 0,
+        blockedRooms: 0,
+        roomTypesCount: unitCount > 0 ? 1 : 0,
+        amenitiesCount: 0,
+        revenue: "0",
+        occupancyRate: "0%",
+        bookingsCount: 0,
+        cancellationRate: "0%",
+        avgStay: "—",
+        contractStatus: "Pending",
+        contractExpiry: "—",
+        licenseVerified: licenseUploaded,
+        insuranceValid: false,
+        taxRegistrationVerified: false,
+        ownerName: formOwnerName,
+        ownerPhone: formOwnerPhone,
+        managerName: "",
+        managerPhone: "",
+      };
+      setHotelsList((prev) => [newH, ...prev]);
+      setSelectedHotel(newH);
+      setFormHotelName("");
+      setFormHotelCode("");
+      setAddStep(1);
+      showLocalizedAlert(
+        inventoryError ? "Hotel created; inventory needs attention" : "Success",
+        inventoryError
+          ? `'${newH.name}' was saved, but its initial room inventory could not be created: ${inventoryError instanceof Error ? inventoryError.message : "unknown error"}`
+          : `'${newH.name}' and its inventory were saved.`
+      );
+      goBack();
+    } catch (error) {
+      showLocalizedAlert("Could not save hotel", error instanceof Error ? error.message : "Please try again.");
+    }
   };
 
   // --------------------------------------------------------------------------
@@ -1325,9 +1545,6 @@ export const HotelManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
           <Text style={styles.inputLabel}>Full Street Address</Text>
           <TextInput style={styles.modalInput} value={editAddress} onChangeText={setEditAddress} />
 
-          <Text style={styles.inputLabel}>Total Rooms</Text>
-          <TextInput style={styles.modalInput} keyboardType="numeric" value={editRoomsCount} onChangeText={setEditRoomsCount} />
-
           <Text style={styles.inputLabel}>Owner Name</Text>
           <TextInput style={styles.modalInput} value={editOwnerName} onChangeText={setEditOwnerName} />
 
@@ -1336,19 +1553,7 @@ export const HotelManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
 
           <TouchableOpacity
             style={styles.modalSubmitBtn}
-            onPress={() => {
-              setSelectedHotel((prev) => ({
-                ...prev,
-                name: editName,
-                location: editLocation,
-                address: editAddress,
-                totalRooms: parseInt(editRoomsCount) || prev.totalRooms,
-                ownerName: editOwnerName,
-                ownerPhone: editOwnerPhone,
-              }));
-              showLocalizedAlert("Updated", "Hotel Profile updated successfully.");
-              goBack();
-            }}
+            onPress={() => void handleSaveHotelProfile()}
           >
             <Text style={styles.modalSubmitBtnText}>Save Profile Changes</Text>
           </TouchableOpacity>
@@ -1378,26 +1583,12 @@ export const HotelManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
           <Text style={styles.inputLabel}>Total Units in Property</Text>
           <TextInput style={styles.modalInput} keyboardType="numeric" value={newRoomCount} onChangeText={setNewRoomCount} />
 
-          <Text style={styles.inputLabel}>Base Nightly Rate ($)</Text>
+          <Text style={styles.inputLabel}>Base Nightly Rate (BDT)</Text>
           <TextInput style={styles.modalInput} value={newRoomRate} onChangeText={setNewRoomRate} />
 
           <TouchableOpacity
             style={styles.modalSubmitBtn}
-            onPress={() => {
-              const newCat: RoomCategoryItem = {
-                id: `rc-${Date.now()}`,
-                name: newRoomType,
-                count: parseInt(newRoomCount) || 10,
-                percentage: 15,
-                rate: newRoomRate,
-                color: "#8b5cf6",
-                bgColor: "#f5f3ff",
-                iconName: "star",
-              };
-              setRoomCategories((prev) => [...prev, newCat]);
-              showLocalizedAlert("Category Created", `'${newRoomType}' added with ${newRoomCount} rooms.`);
-              goBack();
-            }}
+            onPress={() => void handleCreateRoomCategory()}
           >
             <Text style={styles.modalSubmitBtnText}>Create Category</Text>
           </TouchableOpacity>
@@ -1427,10 +1618,7 @@ export const HotelManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
 
           <TouchableOpacity
             style={styles.bulkOptionBtn}
-            onPress={() => {
-              showLocalizedAlert("Surge Applied", "+15% Peak Season Surge applied across all categories.");
-              goBack();
-            }}
+            onPress={() => void applyBulkPricingRule("Weekend rate adjustment", "weekend", 1.15, [5, 6])}
           >
             <Text style={styles.bulkOptionTitle}>+15% Peak Season Surge</Text>
             <Text style={styles.bulkOptionSub}>Applies to all upcoming weekend bookings</Text>
@@ -1438,10 +1626,7 @@ export const HotelManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
 
           <TouchableOpacity
             style={styles.bulkOptionBtn}
-            onPress={() => {
-              showLocalizedAlert("Surge Applied", "+25% Holiday Festival Surge applied.");
-              goBack();
-            }}
+            onPress={() => void applyBulkPricingRule("Holiday and festival surge", "holiday", 1.25)}
           >
             <Text style={styles.bulkOptionTitle}>+25% Holiday & Festival Surge</Text>
             <Text style={styles.bulkOptionSub}>Applies to Christmas & New Year periods</Text>
@@ -1449,10 +1634,7 @@ export const HotelManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
 
           <TouchableOpacity
             style={styles.bulkOptionBtn}
-            onPress={() => {
-              showLocalizedAlert("Discount Applied", "-10% Off-Season Promotional Discount applied.");
-              goBack();
-            }}
+            onPress={() => void applyBulkPricingRule("Off-season promotion", "seasonal", 0.9)}
           >
             <Text style={styles.bulkOptionTitle}>-10% Off-Season Promotion</Text>
             <Text style={styles.bulkOptionSub}>Boosts low-season occupancy</Text>
@@ -1586,7 +1768,43 @@ export const HotelManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
   // --------------------------------------------------------------------------
   // 10. CONTRACTS MANAGEMENT DEDICATED SCREEN
   // --------------------------------------------------------------------------
-  const renderContracts = () => (
+  const renderContracts = () => {
+    const contracts: ContractItem[] = Array.isArray(hotelPolicies.contracts) ? hotelPolicies.contracts : [];
+    const contractStatuses = {
+      Active: contracts.filter((item) => item.status === "Active").length,
+      Expiring: contracts.filter((item) => item.status === "Expiring").length,
+      Expired: contracts.filter((item) => item.status === "Expired").length,
+      Pending: contracts.filter((item) => item.status === "Pending").length,
+    };
+    const addContract = async () => {
+      if (!contractDraft.contractNo.trim() || !contractDraft.startDate || !contractDraft.expiryDate) {
+        showLocalizedAlert("Missing contract details", "Enter a contract number and both contract dates.");
+        return;
+      }
+      const contract: ContractItem = {
+        id: generateReferenceCode("CON"),
+        contractNo: contractDraft.contractNo.trim(),
+        hotelName: selectedHotel.name,
+        startDate: contractDraft.startDate,
+        expiryDate: contractDraft.expiryDate,
+        commissionRate: contractDraft.commissionRate || "0%",
+        status: "Active",
+        documentUrl: contractDraft.documentUrl.trim(),
+      };
+      if (await saveHotelPolicies({ ...hotelPolicies, contracts: [...contracts, contract] })) {
+        setContractDraft({ contractNo: "", startDate: "", expiryDate: "", commissionRate: "", documentUrl: "" });
+      }
+    };
+    const renewContract = async (contract: ContractItem) => {
+      const expiry = new Date(`${contract.expiryDate}T00:00:00`);
+      if (!Number.isNaN(expiry.getTime())) expiry.setFullYear(expiry.getFullYear() + 1);
+      const renewed = contracts.map((item) => item.id === contract.id
+        ? { ...item, expiryDate: Number.isNaN(expiry.getTime()) ? item.expiryDate : expiry.toISOString().slice(0, 10), status: "Active" as const }
+        : item);
+      await saveHotelPolicies({ ...hotelPolicies, contracts: renewed });
+    };
+
+    return (
     <View style={{ flex: 1, backgroundColor: "#fff" }}>
       <View style={styles.screenSubHeader}>
         <TouchableOpacity onPress={goBack} style={styles.backBtnCircle}>
@@ -1600,29 +1818,29 @@ export const HotelManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
         <View style={styles.statusGridRow}>
           <View style={[styles.statusGridCard, { backgroundColor: "#ecfdf5" }]}>
             <Text style={[styles.statusGridLabel, { color: "#047857" }]}>Active</Text>
-            <Text style={styles.statusGridValue}>1,189</Text>
+            <Text style={styles.statusGridValue}>{contractStatuses.Active}</Text>
           </View>
 
           <View style={[styles.statusGridCard, { backgroundColor: "#fff7ed" }]}>
             <Text style={[styles.statusGridLabel, { color: "#c2410c" }]}>Expiring Soon</Text>
-            <Text style={styles.statusGridValue}>7</Text>
+            <Text style={styles.statusGridValue}>{contractStatuses.Expiring}</Text>
           </View>
 
           <View style={[styles.statusGridCard, { backgroundColor: "#fef2f2" }]}>
             <Text style={[styles.statusGridLabel, { color: "#b91c1c" }]}>Expired</Text>
-            <Text style={styles.statusGridValue}>2</Text>
+            <Text style={styles.statusGridValue}>{contractStatuses.Expired}</Text>
           </View>
 
           <View style={[styles.statusGridCard, { backgroundColor: "#eff6ff" }]}>
             <Text style={[styles.statusGridLabel, { color: "#1d4ed8" }]}>Pending</Text>
-            <Text style={styles.statusGridValue}>12</Text>
+            <Text style={styles.statusGridValue}>{contractStatuses.Pending}</Text>
           </View>
         </View>
 
         <View style={styles.sectionBlock}>
           <Text style={styles.sectionTitle}>Partner Agreements & Contracts</Text>
 
-          {CONTRACTS_DATA.map((c) => (
+          {contracts.map((c) => (
             <View key={c.id} style={styles.hotelDirectoryCard}>
               <View style={styles.hotelCardTitleRow}>
                 <View style={{ flexDirection: "row", alignItems: "center" }}>
@@ -1643,24 +1861,41 @@ export const HotelManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
               <View style={{ flexDirection: "row", gap: 8, marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: "#f8fafc" }}>
                 <TouchableOpacity
                   style={{ flex: 1, backgroundColor: "#047857", paddingVertical: 8, borderRadius: 8, alignItems: "center" }}
-                  onPress={() => showLocalizedAlert("Download Contract", `Downloading PDF for ${c.contractNo}`)}
+                  onPress={() => c.documentUrl
+                    ? openLink(c.documentUrl)
+                    : showLocalizedAlert("No contract file", "Add a contract document URL in the property policy record.")}
                 >
                   <Text style={{ fontSize: 12, fontWeight: "600", color: "#ffffff" }}>Download Agreement</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
                   style={{ flex: 1, backgroundColor: "#f1f5f9", paddingVertical: 8, borderRadius: 8, alignItems: "center" }}
-                  onPress={() => showLocalizedAlert("Renew Contract", `Initiated renewal flow for ${c.hotelName}`)}
+                  onPress={() => void renewContract(c)}
                 >
                   <Text style={{ fontSize: 12, fontWeight: "600", color: "#334155" }}>Renew Contract</Text>
                 </TouchableOpacity>
               </View>
             </View>
           ))}
+          {contracts.length === 0 && (
+            <Text style={{ color: "#64748b", textAlign: "center", paddingVertical: 20 }}>No contract records are stored for this hotel.</Text>
+          )}
+        </View>
+        <View style={styles.formCard}>
+          <Text style={styles.sectionTitle}>Add a contract record</Text>
+          <TextInput style={styles.modalInput} placeholder="Contract number" value={contractDraft.contractNo} onChangeText={(value) => setContractDraft((draft) => ({ ...draft, contractNo: value }))} />
+          <TextInput style={styles.modalInput} placeholder="Start date (YYYY-MM-DD)" value={contractDraft.startDate} onChangeText={(value) => setContractDraft((draft) => ({ ...draft, startDate: value }))} />
+          <TextInput style={styles.modalInput} placeholder="Expiry date (YYYY-MM-DD)" value={contractDraft.expiryDate} onChangeText={(value) => setContractDraft((draft) => ({ ...draft, expiryDate: value }))} />
+          <TextInput style={styles.modalInput} placeholder="Commission rate" value={contractDraft.commissionRate} onChangeText={(value) => setContractDraft((draft) => ({ ...draft, commissionRate: value }))} />
+          <TextInput style={styles.modalInput} placeholder="Contract document URL (optional)" value={contractDraft.documentUrl} onChangeText={(value) => setContractDraft((draft) => ({ ...draft, documentUrl: value }))} autoCapitalize="none" />
+          <TouchableOpacity style={styles.modalSubmitBtn} onPress={() => void addContract()}>
+            <Text style={styles.modalSubmitBtnText}>Save Contract Record</Text>
+          </TouchableOpacity>
         </View>
       </ScrollView>
     </View>
-  );
+    );
+  };
 
   // --------------------------------------------------------------------------
   // 11. RATES MANAGEMENT SCREEN
@@ -1687,22 +1922,23 @@ export const HotelManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
           </Text>
 
           <View style={{ marginTop: 14, gap: 10 }}>
-            <View style={styles.infoTableRow}>
-              <Text style={styles.infoTableLabel}>Standard Room Base Rate</Text>
-              <Text style={styles.infoTableValue}>$180 / night</Text>
-            </View>
-            <View style={styles.infoTableRow}>
-              <Text style={styles.infoTableLabel}>Deluxe Room Base Rate</Text>
-              <Text style={styles.infoTableValue}>$280 / night</Text>
-            </View>
-            <View style={styles.infoTableRow}>
-              <Text style={styles.infoTableLabel}>Executive Suite Base Rate</Text>
-              <Text style={styles.infoTableValue}>$450 / night</Text>
-            </View>
-            <View style={[styles.infoTableRow, { borderBottomWidth: 0 }]}>
-              <Text style={styles.infoTableLabel}>Penthouse Package Rate</Text>
-              <Text style={styles.infoTableValue}>$1,200 / night</Text>
-            </View>
+            {roomCategories.map((room) => (
+              <View key={room.id} style={styles.infoTableRow}>
+                <Text style={styles.infoTableLabel}>{room.name} · {room.count} units</Text>
+                <Text style={styles.infoTableValue}>{room.rate}</Text>
+              </View>
+            ))}
+            {hotelPricing.map((rule, index) => (
+              <View key={rule.id || `${rule.rule_name}-${index}`} style={styles.infoTableRow}>
+                <Text style={styles.infoTableLabel}>{rule.rule_name} ({rule.rule_type})</Text>
+                <Text style={styles.infoTableValue}>{Number(rule.multiplier).toFixed(2)}×</Text>
+              </View>
+            ))}
+            {roomCategories.length === 0 && hotelPricing.length === 0 && (
+              <Text style={{ color: "#64748b", textAlign: "center", paddingVertical: 16 }}>
+                No room rates or pricing rules are stored for this hotel.
+              </Text>
+            )}
           </View>
         </View>
 
@@ -1725,28 +1961,68 @@ export const HotelManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
         <TouchableOpacity onPress={goBack} style={styles.backBtnCircle}>
           <RTLIcon name="arrow-back" size={20} color="#0f172a" />
         </TouchableOpacity>
-        <Text style={styles.screenSubHeaderTitle}>Quality Audits Due (8)</Text>
+        <Text style={styles.screenSubHeaderTitle}>Quality Audits Due ({qualityAudits.filter((audit) => audit.status !== "completed").length})</Text>
         <View style={{ width: 24 }} />
       </View>
 
       <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
-        {[
-          { name: "Grand Palace Hotel", code: "GPH-2045", audit: "Annual Fire Safety & Hygiene Audit", status: "Overdue" },
-          { name: "Royal Beach Resort", code: "RBH-4012", audit: "Pool & Spa Water Safety Certificate", status: "Due Today" },
-          { name: "Marina Towers Hotel", code: "MTH-1088", audit: "HVAC & Electrical Inspection", status: "Pending Audit" },
-        ].map((audit, idx) => (
-          <View key={audit.code || `audit-${idx}`} style={styles.hotelDirectoryCard}>
-            <Text style={{ fontSize: 15, fontWeight: "700", color: "#0f172a" }}>{audit.name}</Text>
-            <Text style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>{audit.audit}</Text>
+        {qualityAudits.map((audit, idx) => (
+          <View key={audit.id || `audit-${idx}`} style={styles.hotelDirectoryCard}>
+            <Text style={{ fontSize: 15, fontWeight: "700", color: "#0f172a" }}>{selectedHotel.name}</Text>
+            <Text style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>{audit.title}</Text>
+            <Text style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
+              Due: {audit.due_date || "Not specified"} · Status: {audit.status || "pending"}
+            </Text>
 
             <TouchableOpacity
               style={[styles.modalSubmitBtn, { backgroundColor: "#6366f1", marginTop: 12 }]}
-              onPress={() => showLocalizedAlert("Audit Inspection", `Marked ${audit.audit} as completed for ${audit.name}.`)}
+              disabled={audit.status === "completed"}
+              onPress={() => {
+                const updated = qualityAudits.map((item, index) => index === idx
+                  ? { ...item, status: "completed", completed_at: new Date().toISOString(), completed_by: admin?.id || null }
+                  : item);
+                void saveHotelPolicies({ ...hotelPolicies, quality_audits: updated }).then((saved) => {
+                  if (saved) setQualityAudits(updated);
+                });
+              }}
             >
-              <Text style={styles.modalSubmitBtnText}>Complete Inspection</Text>
+              <Text style={styles.modalSubmitBtnText}>{audit.status === "completed" ? "Inspection Complete" : "Complete Inspection"}</Text>
             </TouchableOpacity>
           </View>
         ))}
+        {qualityAudits.length === 0 && (
+          <Text style={{ padding: 20, color: "#64748b", textAlign: "center" }}>No quality audits are recorded for this hotel.</Text>
+        )}
+        <View style={styles.formCard}>
+          <Text style={styles.sectionTitle}>Schedule a quality audit</Text>
+          <TextInput style={styles.modalInput} placeholder="Inspection title" value={auditDraft} onChangeText={setAuditDraft} />
+          <TextInput style={styles.modalInput} placeholder="Due date (YYYY-MM-DD, optional)" value={auditDueDate} onChangeText={setAuditDueDate} />
+          <TouchableOpacity
+            style={styles.modalSubmitBtn}
+            onPress={() => {
+              if (!auditDraft.trim()) {
+                showLocalizedAlert("Audit title required", "Enter an inspection name before saving.");
+                return;
+              }
+              const next = [...qualityAudits, {
+                id: generateReferenceCode("AUD"),
+                title: auditDraft.trim(),
+                status: "pending",
+                due_date: auditDueDate || null,
+                created_at: new Date().toISOString(),
+              }];
+              void saveHotelPolicies({ ...hotelPolicies, quality_audits: next }).then((saved) => {
+                if (saved) {
+                  setQualityAudits(next);
+                  setAuditDraft("");
+                  setAuditDueDate("");
+                }
+              });
+            }}
+          >
+            <Text style={styles.modalSubmitBtnText}>Save Audit</Text>
+          </TouchableOpacity>
+        </View>
       </ScrollView>
     </View>
   );
@@ -1788,6 +2064,26 @@ export const HotelManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
               <Text style={{ fontSize: 14, fontWeight: "700", color: "#0f172a", marginTop: 6 }}>
                 Total Paid: {b.totalPaid}
               </Text>
+              <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
+                {b.status === "Confirmed" && (
+                  <>
+                    <TouchableOpacity style={{ flex: 1, backgroundColor: "#047857", paddingVertical: 9, borderRadius: 8, alignItems: "center" }} onPress={() => void handleReservationAction(b.id, "check_in")}>
+                      <Text style={{ color: "#fff", fontSize: 12, fontWeight: "600" }}>Check in</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={{ flex: 1, backgroundColor: "#fee2e2", paddingVertical: 9, borderRadius: 8, alignItems: "center" }} onPress={() => void handleReservationAction(b.id, "no_show")}>
+                      <Text style={{ color: "#b91c1c", fontSize: 12, fontWeight: "600" }}>No-show</Text>
+                    </TouchableOpacity>
+                  </>
+                )}
+                {b.status === "Checked-In" && (
+                  <TouchableOpacity style={{ flex: 1, backgroundColor: "#1d4ed8", paddingVertical: 9, borderRadius: 8, alignItems: "center" }} onPress={() => void handleReservationAction(b.id, "check_out")}>
+                    <Text style={{ color: "#fff", fontSize: 12, fontWeight: "600" }}>Check out</Text>
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity style={{ flex: 1, backgroundColor: "#f1f5f9", paddingVertical: 9, borderRadius: 8, alignItems: "center" }} onPress={() => void handleDownloadVoucher(b.id)}>
+                  <Text style={{ color: "#334155", fontSize: 12, fontWeight: "600" }}>Voucher</Text>
+                </TouchableOpacity>
+              </View>
             </View>
           ))
         ) : (
@@ -1808,7 +2104,20 @@ export const HotelManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
   // --------------------------------------------------------------------------
   // 14. OPERATIONAL REPORTS DEDICATED SCREEN
   // --------------------------------------------------------------------------
-  const renderReports = () => (
+  const renderReports = () => {
+    const activeBookings = hotelBookingsList.filter((booking) => booking.status !== "Cancelled");
+    const revenue = activeBookings.reduce((total, booking) => total + booking.totalPrice, 0);
+    const averageBookingValue = activeBookings.length ? revenue / activeBookings.length : 0;
+    const inventoryUnits = roomCategories.reduce((total, room) => total + room.count, 0);
+    const reportSummary = [
+      `${selectedHotel.name} operational report`,
+      `Room categories: ${roomCategories.length}`,
+      `Listed room units: ${inventoryUnits}`,
+      `Reservations: ${activeBookings.length}`,
+      `Gross reservation value: BDT ${revenue.toLocaleString()}`,
+      `Average reservation value: BDT ${averageBookingValue.toLocaleString(undefined, { maximumFractionDigits: 2 })}`,
+    ].join("\n");
+    return (
     <View style={{ flex: 1, backgroundColor: "#fff" }}>
       <View style={styles.screenSubHeader}>
         <TouchableOpacity onPress={goBack} style={styles.backBtnCircle}>
@@ -1820,21 +2129,24 @@ export const HotelManagementScreen: React.FC<{ admin?: AdminUser | null }> = ({
 
       <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
         <View style={styles.hotelDirectoryCard}>
-          <Text style={{ fontSize: 16, fontWeight: "700", color: "#0f172a" }}>RevPAR & Performance Summary</Text>
-          <Text style={{ fontSize: 13, color: "#64748b", marginTop: 4 }}>Average Daily Rate (ADR): $248.50</Text>
-          <Text style={{ fontSize: 13, color: "#64748b", marginTop: 2 }}>Revenue Per Available Room: $228.60</Text>
-          <Text style={{ fontSize: 13, color: "#047857", fontWeight: "600", marginTop: 2 }}>Net Revenue Generated: $1,420,800.00</Text>
+          <Text style={{ fontSize: 16, fontWeight: "700", color: "#0f172a" }}>Live Reservation & Inventory Summary</Text>
+          <Text style={{ fontSize: 13, color: "#64748b", marginTop: 4 }}>Room categories: {roomCategories.length}</Text>
+          <Text style={{ fontSize: 13, color: "#64748b", marginTop: 2 }}>Listed room units: {inventoryUnits}</Text>
+          <Text style={{ fontSize: 13, color: "#64748b", marginTop: 2 }}>Active reservations: {activeBookings.length}</Text>
+          <Text style={{ fontSize: 13, color: "#047857", fontWeight: "600", marginTop: 2 }}>Reservation value: BDT {revenue.toLocaleString()}</Text>
+          <Text style={{ fontSize: 13, color: "#64748b", marginTop: 2 }}>Average booking value: BDT {averageBookingValue.toLocaleString(undefined, { maximumFractionDigits: 2 })}</Text>
 
           <TouchableOpacity
             style={[styles.modalSubmitBtn, { marginTop: 14 }]}
-            onPress={() => showLocalizedAlert("Export PDF", "Generating detailed PDF executive report...")}
+            onPress={() => void Share.share({ message: reportSummary, title: `${selectedHotel.name} report` })}
           >
-            <Text style={styles.modalSubmitBtnText}>Export Executive PDF Report</Text>
+            <Text style={styles.modalSubmitBtnText}>Share Report Summary</Text>
           </TouchableOpacity>
         </View>
       </ScrollView>
     </View>
-  );
+    );
+  };
 
   // --------------------------------------------------------------------------
   // 15. FILTER DIRECTORY DEDICATED SCREEN

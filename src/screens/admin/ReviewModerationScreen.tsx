@@ -19,15 +19,19 @@ import {
 } from "react-native";
 import { MaterialCommunityIcons, Ionicons, Feather } from "@expo/vector-icons";
 import { reviewAdminService, ModerationItem } from "@/services/adminService";
-import { useRBAC } from "./rbac";
+import { apiClient } from "@/services/apiClient";
+import { useRBAC, RBACGuard, AccessDeniedScreen } from "./rbac";
 import { withErrorBoundary } from "../../components/common/ErrorBoundaryView";
 import { ErrorStateCard } from "../../components/common/ErrorStateCard";
 import { LoadingState } from "../../components/ui/LoadingState";
 import { EmptyState } from "../../components/ui/EmptyState";
 
 const ReviewModerationScreenComponent: React.FC = () => {
-  const { admin } = useRBAC();
-  const [activeTab, setActiveTab] = useState<"all" | "agency" | "hotel" | "destination" | "community">("all");
+  const { admin, hasPermission } = useRBAC();
+  const [activeTab, setActiveTab] = useState<
+    "all" | "flight" | "hotel" | "tour" | "guide" | "vehicle" | "agency" | "destination" | "community"
+  >("all");
+  const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [statusFilter, setStatusFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [items, setItems] = useState<ModerationItem[]>([]);
@@ -48,6 +52,46 @@ const ReviewModerationScreenComponent: React.FC = () => {
     try {
       setLoading(true);
       setError(null);
+      try {
+        const res = await apiClient.get<{ success?: boolean; data?: { items?: any[] } }>("/admin/reviews", {
+          params: {
+            entity_type: activeTab,
+            status: statusFilter,
+            ...(verifiedOnly ? { verified: "true" } : {}),
+            ...(searchQuery.trim() ? { search: searchQuery.trim() } : {}),
+            page: 1,
+            page_size: 50,
+          },
+        });
+        const backendItems = res?.data?.items;
+        if (Array.isArray(backendItems)) {
+          const mapped: ModerationItem[] = backendItems.map((r: any) => ({
+            id: r.id,
+            entityType: r.entity_type,
+            targetId: r.entity_id || r.id,
+            targetName: r.entity_name || "Listing",
+            userId: r.user_id || "",
+            userName: r.user_name || "Traveler",
+            rating: r.rating,
+            content: r.content,
+            status: r.status,
+            spamFlags: {
+              isSpam: Boolean(r.is_spam),
+              hasProfanity: (r.spam_flags || []).some((f: string) => /profan/i.test(f)),
+              hasSuspiciousLinks: (r.spam_flags || []).some((f: string) => /link|url/i.test(f)),
+              isRepeated: (r.spam_flags || []).some((f: string) => /repeat|burst/i.test(f)),
+            },
+            moderatedBy: r.moderated_by,
+            createdAt: r.created_at || new Date().toISOString(),
+          }));
+          setItems(mapped);
+          setSelectedIds([]);
+          return;
+        }
+      } catch {
+        // Fallback to Supabase direct moderation service
+      }
+
       const data = await reviewAdminService.listModerationItems(
         activeTab,
         statusFilter,
@@ -66,7 +110,7 @@ const ReviewModerationScreenComponent: React.FC = () => {
 
   useEffect(() => {
     loadData();
-  }, [activeTab, statusFilter]);
+  }, [activeTab, statusFilter, verifiedOnly]);
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -189,6 +233,10 @@ const ReviewModerationScreenComponent: React.FC = () => {
     }
   };
 
+  if (!hasPermission("reviews.view")) {
+    return <AccessDeniedScreen tabName="Review Moderation" requiredRole="Content / Support Admin" />;
+  }
+
   return (
     <View style={styles.container}>
       {/* Search & Top Filters */}
@@ -213,10 +261,14 @@ const ReviewModerationScreenComponent: React.FC = () => {
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.pillScroll}>
           {[
             { id: "all", label: "All Content" },
-            { id: "agency", label: "Agency Reviews" },
-            { id: "hotel", label: "Hotel Reviews" },
+            { id: "flight", label: "Flights" },
+            { id: "hotel", label: "Hotels" },
+            { id: "tour", label: "Tours" },
+            { id: "guide", label: "Guides" },
+            { id: "vehicle", label: "Vehicles" },
+            { id: "agency", label: "Agencies" },
             { id: "destination", label: "Destinations" },
-            { id: "community", label: "Community Reports" },
+            { id: "community", label: "Community" },
           ].map((tab) => (
             <TouchableOpacity
               key={tab.id}
@@ -230,9 +282,17 @@ const ReviewModerationScreenComponent: React.FC = () => {
           ))}
         </ScrollView>
 
-        {/* Status Filters */}
+        {/* Status & Verified Filters */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.pillScroll}>
-          {["all", "pending", "approved", "rejected", "flagged"].map((s) => (
+          <TouchableOpacity
+            style={[styles.statusPillBtn, verifiedOnly && styles.statusPillBtnActive]}
+            onPress={() => setVerifiedOnly((v) => !v)}
+          >
+            <Text style={[styles.statusPillBtnText, verifiedOnly && styles.statusPillBtnTextActive]}>
+              {verifiedOnly ? "✓ VERIFIED ONLY" : "VERIFIED: ALL"}
+            </Text>
+          </TouchableOpacity>
+          {["all", "pending", "approved", "rejected", "hidden", "flagged"].map((s) => (
             <TouchableOpacity
               key={s}
               style={[styles.statusPillBtn, statusFilter === s && styles.statusPillBtnActive]}
@@ -261,25 +321,27 @@ const ReviewModerationScreenComponent: React.FC = () => {
           </TouchableOpacity>
 
           {selectedIds.length > 0 && (
-            <View style={{ flexDirection: "row", gap: 8 }}>
-              <TouchableOpacity
-                style={styles.bulkApproveBtn}
-                onPress={() => handleBulkAction("approved")}
-                disabled={isBulkOperating}
-              >
-                <Ionicons name="checkmark-done" size={14} color="#fff" />
-                <Text style={styles.bulkBtnText}>Approve</Text>
-              </TouchableOpacity>
+            <RBACGuard permission="reviews.moderate">
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <TouchableOpacity
+                  style={styles.bulkApproveBtn}
+                  onPress={() => handleBulkAction("approved")}
+                  disabled={isBulkOperating}
+                >
+                  <Ionicons name="checkmark-done" size={14} color="#fff" />
+                  <Text style={styles.bulkBtnText}>Approve</Text>
+                </TouchableOpacity>
 
-              <TouchableOpacity
-                style={styles.bulkRejectBtn}
-                onPress={() => handleBulkAction("rejected")}
-                disabled={isBulkOperating}
-              >
-                <Ionicons name="close" size={14} color="#fff" />
-                <Text style={styles.bulkBtnText}>Reject</Text>
-              </TouchableOpacity>
-            </View>
+                <TouchableOpacity
+                  style={styles.bulkRejectBtn}
+                  onPress={() => handleBulkAction("rejected")}
+                  disabled={isBulkOperating}
+                >
+                  <Ionicons name="close" size={14} color="#fff" />
+                  <Text style={styles.bulkBtnText}>Reject</Text>
+                </TouchableOpacity>
+              </View>
+            </RBACGuard>
           )}
         </View>
       )}
@@ -325,7 +387,7 @@ const ReviewModerationScreenComponent: React.FC = () => {
                       </View>
                     </View>
                     <Text style={styles.authorText}>
-                      By {item.userName || item.userId} • {new Date(item.createdAt).toLocaleDateString()}
+                      By {item.userName || item.userId} • {new Date(item.createdAt).toLocaleString()}
                     </Text>
                   </View>
 
@@ -377,31 +439,33 @@ const ReviewModerationScreenComponent: React.FC = () => {
                 )}
 
                 {/* Moderation Actions */}
-                <View style={styles.cardActions}>
-                  <TouchableOpacity
-                    style={styles.approveActionBtn}
-                    onPress={() => handleModerate(item, "approved")}
-                  >
-                    <Ionicons name="checkmark" size={15} color="#166534" />
-                    <Text style={styles.approveActionText}>Approve</Text>
-                  </TouchableOpacity>
+                <RBACGuard permission="reviews.moderate">
+                  <View style={styles.cardActions}>
+                    <TouchableOpacity
+                      style={styles.approveActionBtn}
+                      onPress={() => handleModerate(item, "approved")}
+                    >
+                      <Ionicons name="checkmark" size={15} color="#166534" />
+                      <Text style={styles.approveActionText}>Approve</Text>
+                    </TouchableOpacity>
 
-                  <TouchableOpacity
-                    style={styles.rejectActionBtn}
-                    onPress={() => openRejectModal(item)}
-                  >
-                    <Ionicons name="close" size={15} color="#b91c1c" />
-                    <Text style={styles.rejectActionText}>Reject</Text>
-                  </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.rejectActionBtn}
+                      onPress={() => openRejectModal(item)}
+                    >
+                      <Ionicons name="close" size={15} color="#b91c1c" />
+                      <Text style={styles.rejectActionText}>Reject</Text>
+                    </TouchableOpacity>
 
-                  <TouchableOpacity
-                    style={styles.flagActionBtn}
-                    onPress={() => handleModerate(item, "flagged", "Flagged for fraud audit")}
-                  >
-                    <Feather name="flag" size={13} color="#64748b" />
-                    <Text style={styles.flagActionText}>Flag</Text>
-                  </TouchableOpacity>
-                </View>
+                    <TouchableOpacity
+                      style={styles.flagActionBtn}
+                      onPress={() => handleModerate(item, "flagged", "Flagged for fraud audit")}
+                    >
+                      <Feather name="flag" size={13} color="#64748b" />
+                      <Text style={styles.flagActionText}>Flag</Text>
+                    </TouchableOpacity>
+                  </View>
+                </RBACGuard>
               </View>
             );
           }}

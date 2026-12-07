@@ -12,7 +12,8 @@ import httpx
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db
+from app.api.deps import get_db, require_admin
+from app.schemas.user import CurrentUser
 from app.core.config import settings
 from app.core.rate_limit import limiter
 from app.schemas.common import StandardResponse
@@ -142,7 +143,10 @@ async def record_bandit_feedback(
 
 @router.get("/bandit-arms", response_model=StandardResponse[List[BanditArmState]])
 @limiter.limit("60/minute")
-async def get_bandit_arm_states(request: Request):
+async def get_bandit_arm_states(
+    request: Request,
+    current_user: CurrentUser = Depends(require_admin),
+):
     """Retrieve live states of Thompson Sampling regional bandit arms."""
     states = ml_recommendation_service.get_bandit_diagnostic_states()
     return StandardResponse[List[BanditArmState]](
@@ -168,6 +172,7 @@ async def get_linucb_arm_states(request: Request):
 @limiter.limit("10/minute")
 async def sync_catalog_and_indexes(
     request: Request,
+    current_user: CurrentUser = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
     """Hydrates live DB tours/destinations and pushes vectors/docs to Qdrant & Meilisearch."""
@@ -194,7 +199,10 @@ async def get_ml_microservices_health(request: Request):
 
 @router.get("/metrics/summary", response_model=StandardResponse[Dict[str, Any]])
 @limiter.limit("60/minute")
-async def get_ml_metrics_summary(request: Request):
+async def get_ml_metrics_summary(
+    request: Request,
+    current_user: CurrentUser = Depends(require_admin),
+):
     """Retrieve recommendation engine latency, cache hit rate, and microservice usage metrics."""
     summary = ml_recommendation_service.get_metrics_summary()
     return StandardResponse[Dict[str, Any]](

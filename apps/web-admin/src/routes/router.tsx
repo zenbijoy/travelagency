@@ -20,11 +20,30 @@ import { RoleAssignmentsTable } from '@/components/rbac/RoleAssignmentsTable';
 import { AuditLogTable } from '@/components/rbac/AuditLogTable';
 import { SupplierMonitoringPanel } from '@/components/suppliers/SupplierMonitoringPanel';
 import { TourismImageApprovalDashboard } from '@/components/tourism/TourismImageApprovalDashboard';
+import { BookingsView } from '@/components/bookings/BookingsView';
+import { BookingDetailView } from '@/components/bookings/BookingDetailView';
+import { CouponsView } from '@/components/coupons/CouponsView';
+import { CampaignsView } from '@/components/coupons/CampaignsView';
 import { AdminLoginView } from '@/components/auth/AdminLoginView';
 import { useAuth } from '@/context/AuthContext';
+import { SystemSettingsView } from '@/components/settings/SystemSettingsView';
+import { BackupRecoveryView } from '@/components/settings/BackupRecoveryView';
+import { CommissionsAndPayoutsView } from '@/components/commissions/CommissionsAndPayoutsView';
+import { ToursManagementView } from '@/components/tours/ToursManagementView';
+import { VehiclesFleetView } from '@/components/vehicles/VehiclesFleetView';
+import { ReviewsModerationView } from '@/components/reviews/ReviewsModerationView';
+import { SupportCenterView } from '@/components/support/SupportCenterView';
+import { FraudDashboardView } from '@/components/fraud/FraudDashboardView';
+import { AnalyticsView } from '@/components/analytics/AnalyticsView';
+import { ReportsView } from '@/components/reports/ReportsView';
+import { UsersDirectoryView } from '@/components/users/UsersDirectoryView';
+import { FlightsManagementView } from '@/components/flights/FlightsManagementView';
+import { GuidesManagementView } from '@/components/guides/GuidesManagementView';
+import { NotificationsCenterView } from '@/components/notifications/NotificationsCenterView';
+import { CmsManagementView } from '@/components/cms/CmsManagementView';
 
 function RootComponent() {
-  const { user } = useAuth();
+  const { user, canAccessModule } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -32,12 +51,59 @@ function RootComponent() {
     return <AdminLoginView />;
   }
 
+  // Route protection based on module access
+  const checkRouteAccess = (path: string): boolean => {
+    // Map paths to modules
+    const pathToModule: Record<string, string> = {
+      '/': 'dashboard',
+      '/users': 'users',
+      '/bookings': 'bookings',
+      '/flights': 'flights',
+      '/guides': 'guides',
+      '/notifications': 'notifications',
+      '/cms': 'cms',
+      '/tenants/agencies': 'agencies',
+      '/tenants/kyc': 'agencies',
+      '/tenants/hotels': 'hotels',
+      '/tourism/images': 'destinations',
+      '/oversight/transactions': 'payments',
+      '/oversight/gateways': 'payments',
+      '/refunds': 'refunds',
+      '/suppliers': 'monitoring',
+      '/rbac/roles': 'rbac',
+      '/rbac/audit': 'audit',
+      '/coupons': 'coupons',
+      '/campaigns': 'campaigns',
+      '/system-settings': 'monitoring',
+      '/backups': 'monitoring',
+      '/commissions': 'commissions',
+      '/tours': 'tours',
+      '/vehicles': 'vehicles',
+      '/reviews': 'reviews',
+      '/support': 'support',
+      '/fraud': 'fraud',
+      '/analytics': 'analytics',
+      '/reports': 'reports'
+    };
+
+    const normalized = path.startsWith('/bookings/') ? '/bookings' : path;
+    const module = pathToModule[normalized];
+    if (!module) return true; // Allow unknown routes
+    return canAccessModule(module);
+  };
+
   return (
     <AdminShell
       currentPath={location.pathname}
       onNavigate={(path) => navigate({ to: path })}
     >
-      <Outlet />
+      {checkRouteAccess(location.pathname) ? (
+        <Outlet />
+      ) : (
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-6 text-sm text-rose-200">
+          Access denied: your administrator role does not include this module.
+        </div>
+      )}
     </AdminShell>
   );
 }
@@ -115,10 +181,142 @@ const tourismImagesRoute = createRoute({
   component: TourismImageApprovalDashboard
 });
 
+const systemSettingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/system-settings',
+  component: SystemSettingsView
+});
+
+const backupsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/backups',
+  component: BackupRecoveryView
+});
+
+const bookingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/bookings',
+  component: BookingsView
+});
+
+const bookingDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/bookings/$bookingId',
+  component: () => {
+    const { bookingId } = bookingDetailRoute.useParams();
+    return <BookingDetailView bookingId={bookingId} />;
+  }
+});
+
+const commissionsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/commissions',
+  component: () => <CommissionsAndPayoutsView />
+});
+
+const couponsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/coupons',
+  component: CouponsView
+});
+
+const campaignsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/campaigns',
+  component: CampaignsView
+});
+
+const toursRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/tours',
+  component: ToursManagementView
+});
+
+const vehiclesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/vehicles',
+  component: VehiclesFleetView
+});
+
+const reviewsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/reviews',
+  component: ReviewsModerationView
+});
+
+const supportRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/support',
+  component: SupportCenterView
+});
+
+const fraudRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/fraud',
+  component: FraudDashboardView
+});
+
+const analyticsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/analytics',
+  component: AnalyticsView
+});
+
+const reportsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/reports',
+  component: ReportsView
+});
+
+const usersRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/users',
+  component: UsersDirectoryView
+});
+
+const flightsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/flights',
+  component: FlightsManagementView
+});
+
+const guidesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/guides',
+  component: GuidesManagementView
+});
+
+const notificationsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/notifications',
+  component: NotificationsCenterView
+});
+
+const cmsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/cms',
+  component: CmsManagementView
+});
+
 const routeTree = rootRoute.addChildren([
   indexRoute,
+  usersRoute,
+  flightsRoute,
+  guidesRoute,
+  notificationsRoute,
+  cmsRoute,
+  bookingsRoute,
+  bookingDetailRoute,
+  toursRoute,
+  vehiclesRoute,
+  reviewsRoute,
+  supportRoute,
+  fraudRoute,
+  analyticsRoute,
+  reportsRoute,
   agenciesRoute,
   kycRoute,
+  commissionsRoute,
   hotelsRoute,
   transactionsRoute,
   gatewaysRoute,
@@ -126,7 +324,11 @@ const routeTree = rootRoute.addChildren([
   rolesRoute,
   auditRoute,
   suppliersRoute,
-  tourismImagesRoute
+  tourismImagesRoute,
+  systemSettingsRoute,
+  backupsRoute,
+  couponsRoute,
+  campaignsRoute
 ]);
 
 const basePath =

@@ -312,8 +312,31 @@ async def test_ticket_and_booking_refund_and_payment_replay_hooks(db_session: As
 
 @pytest.mark.asyncio
 async def test_booking_saga_confirmed_and_partial_failure_hooks(db_session: AsyncSession):
-    """Saga emits BookingConfirmedEvent on success and BookingCancelledEvent on rollback."""
+    """Saga emits BookingConfirmedEvent on success and BookingCancelledEvent on real inventory compensation rollback."""
+    from app.models.flight import Airline, Airport, Flight
+
     user_id = uuid.uuid4()
+    airline = Airline(code=f"NV{uuid.uuid4().hex[:3].upper()}", name="Novoair")
+    orig = Airport(code=f"D{uuid.uuid4().hex[:2].upper()}", name="Dhaka", city="Dhaka")
+    dest = Airport(code=f"C{uuid.uuid4().hex[:2].upper()}", name="Cox's Bazar", city="Cox's Bazar")
+    db_session.add_all([airline, orig, dest])
+    await db_session.flush()
+
+    depleted_flight = Flight(
+        flight_number="VQ-999",
+        airline_id=airline.id,
+        origin_airport_id=orig.id,
+        destination_airport_id=dest.id,
+        departure_time=datetime.now(timezone.utc) + timedelta(days=2),
+        arrival_time=datetime.now(timezone.utc) + timedelta(days=2, hours=1),
+        duration_minutes=60,
+        base_price=5000.0,
+        currency="BDT",
+        total_seats=10,
+        available_seats=0,
+    )
+    db_session.add(depleted_flight)
+    await db_session.commit()
 
     ok_res = await BookingSagaOrchestrator.execute_trip_booking_saga(
         session=db_session,
@@ -334,18 +357,18 @@ async def test_booking_saga_confirmed_and_partial_failure_hooks(db_session: Asyn
         idempotency_key="saga-fail-1",
         clone_id=None,
         services_to_book=[
-            {"type": "flight", "title": "DAC-CXB Flight", "price": 5500, "provider": "BG"},
+            {"type": "tour", "title": "DAC-CXB Tour", "price": 5500, "provider": "BG"},
             {
-                "type": "train",
-                "title": "Subarna Express",
-                "price": 1200,
-                "provider": "BR",
-                "simulate_failure": True,
+                "type": "flight",
+                "product_id": str(depleted_flight.id),
+                "title": "Depleted Flight VQ-999",
+                "price": 5000,
+                "provider": "VQ",
             },
         ],
-        total_amount=6700.0,
+        total_amount=10500.0,
     )
-    assert fail_res["status"] == "PARTIALLY_CONFIRMED"
+    assert fail_res["status"] == "COMPENSATED"
 
     rows = (await db_session.execute(select(NotificationOutbox))).scalars().all()
     confirmed = [r for r in rows if r.event_type == "booking.confirmed"]

@@ -182,6 +182,130 @@ async def delivery_job_live_tracking(websocket: WebSocket, delivery_job_id: str)
         await ws_manager.disconnect(websocket, channel)
 
 
+@ws_router.websocket("/support/{ticket_id}")
+async def support_ticket_live_chat(websocket: WebSocket, ticket_id: str):
+    """
+    Real-Time Live Chat Workspace WebSocket for Support Tickets (/ws/support/{ticket_id}).
+    Validates optional/bearer Supabase JWT if supplied, subscribes to `support_ticket:{ticket_id}`,
+    and broadcasts chat messages, typing indicators, and ticket updates across nodes.
+    """
+    import uuid as uuid_lib
+    from app.core.database import AsyncSessionLocal
+    from app.core.security import decode_supabase_jwt
+    from app.models.support import SupportTicket, TicketMessage
+
+    token = websocket.query_params.get("token")
+    if not token:
+        auth_header = websocket.headers.get("authorization", "")
+        if auth_header.lower().startswith("bearer "):
+            token = auth_header[7:].strip()
+
+    sender_user_id = None
+    if token:
+        try:
+            payload = await decode_supabase_jwt(token)
+            sender_user_id = uuid_lib.UUID(str(payload.get("sub")))
+        except Exception:
+            await websocket.close(code=4401)
+            return
+
+    channel = f"support_ticket:{ticket_id}"
+    await ws_manager.connect(websocket, channel)
+    await websocket.send_text(
+        orjson.dumps(
+            {
+                "type": "connection_established",
+                "channel": channel,
+                "ticket_id": ticket_id,
+                "status": "connected",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+        ).decode("utf-8")
+    )
+
+    try:
+        while True:
+            message_text = await websocket.receive_text()
+            if message_text == "ping":
+                await websocket.send_text("pong")
+                continue
+
+            try:
+                payload = json.loads(message_text)
+            except Exception:
+                continue
+
+            msg_type = payload.get("type", "chat_message")
+            if msg_type == "typing":
+                await ws_manager.broadcast_to_channel(
+                    channel,
+                    {
+                        "type": "typing",
+                        "ticket_id": ticket_id,
+                        "sender_name": payload.get("sender_name", "Agent"),
+                        "is_typing": bool(payload.get("is_typing", True)),
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                    },
+                )
+            elif msg_type in ("chat_message", "reply", "internal_note"):
+                body_text = str(payload.get("message") or "").strip()
+                if not body_text:
+                    continue
+                is_internal = msg_type == "internal_note" or bool(payload.get("is_internal", False))
+                sender_name = str(payload.get("sender_name") or "Support Agent")
+                sender_type = str(payload.get("sender_type") or "agent")
+                attachments = payload.get("attachments") or []
+                saved_data = {
+                    "id": str(uuid_lib.uuid4()),
+                    "ticket_id": ticket_id,
+                    "user_id": str(sender_user_id) if sender_user_id else None,
+                    "sender_name": sender_name,
+                    "sender_type": sender_type,
+                    "message": body_text,
+                    "is_internal": is_internal,
+                    "attachments": attachments,
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                }
+                # Persist message to database if ticket_id is a valid UUID
+                try:
+                    tid_uuid = uuid_lib.UUID(ticket_id)
+                    async with AsyncSessionLocal() as db:
+                        from sqlalchemy import select
+                        t_row = (
+                            await db.execute(select(SupportTicket).where(SupportTicket.id == tid_uuid))
+                        ).scalar_one_or_none()
+                        if t_row:
+                            if sender_type == "agent" and not is_internal and t_row.first_responded_at is None:
+                                t_row.first_responded_at = datetime.now(timezone.utc)
+                            db_msg = TicketMessage(
+                                ticket_id=tid_uuid,
+                                user_id=sender_user_id,
+                                sender_name=sender_name,
+                                sender_type=sender_type,
+                                message=body_text,
+                                is_internal=is_internal,
+                                attachments=attachments,
+                            )
+                            db.add(db_msg)
+                            await db.commit()
+                            saved_data["id"] = str(db_msg.id)
+                            saved_data["created_at"] = db_msg.created_at.isoformat()
+                except Exception as db_exc:
+                    logger.debug(f"Support WS persistence skipped: {db_exc}")
+
+                await ws_manager.broadcast_to_channel(
+                    channel,
+                    {
+                        "type": "internal_note" if is_internal else "new_message",
+                        "ticket_id": ticket_id,
+                        "data": saved_data,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                    },
+                )
+    except WebSocketDisconnect:
+        await ws_manager.disconnect(websocket, channel)
+
+
 
 @ws_router.websocket("/tracking/transit/{transit_id}")
 async def intercity_transit_live_tracking(websocket: WebSocket, transit_id: str):
@@ -311,6 +435,184 @@ async def user_live_notifications(websocket: WebSocket):
             message_text = await websocket.receive_text()
             if message_text == "ping":
                 await websocket.send_text("pong")
+    except WebSocketDisconnect:
+        await ws_manager.disconnect(websocket, channel)
+
+
+@ws_router.websocket("/fleet/live")
+async def fleet_live_telemetry_stream(websocket: WebSocket):
+    """
+    Real-Time Spatial-Engine & Fleet Control Center WebSocket Stream.
+    Streams live GPS coordinates, speed, heading, geofence alerts, and SOS beacons
+    on channel `fleet:live` for Admin Fleet Map dashboards.
+    """
+    channel = "fleet:live"
+    await ws_manager.connect(websocket, channel)
+    await websocket.send_text(
+        orjson.dumps(
+            {
+                "type": "connection_established",
+                "channel": channel,
+                "status": "listening_for_fleet_telemetry",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+        ).decode("utf-8")
+    )
+    try:
+        while True:
+            message_text = await websocket.receive_text()
+            if message_text == "ping":
+                await websocket.send_text("pong")
+                continue
+            try:
+                payload = json.loads(message_text)
+            except Exception:
+                continue
+
+            msg_type = payload.get("type", "fleet_ping")
+            if msg_type in ("fleet_ping", "location_ping", "telemetry", "sos_alert", "geofence_alert"):
+                lat = float(payload.get("latitude", 0.0))
+                lng = float(payload.get("longitude", 0.0))
+                if lat == 0.0 and lng == 0.0:
+                    continue
+                broadcast_payload = {
+                    "type": msg_type,
+                    "vehicle_id": payload.get("vehicle_id"),
+                    "plate_number": payload.get("plate_number"),
+                    "latitude": lat,
+                    "longitude": lng,
+                    "speed_kmh": float(payload.get("speed_kmh", 0.0)),
+                    "heading": float(payload.get("heading", 0.0)),
+                    "geofence_alert": bool(payload.get("geofence_alert", False)),
+                    "sos_active": bool(payload.get("sos_active", False)),
+                    "geofence_zone": payload.get("geofence_zone"),
+                    "server_time": datetime.now(timezone.utc).isoformat(),
+                }
+                await ws_manager.broadcast_to_channel(channel, broadcast_payload)
+    except WebSocketDisconnect:
+        await ws_manager.disconnect(websocket, channel)
+
+
+@ws_router.websocket("/support/{ticket_id}")
+async def support_ticket_live_chat(websocket: WebSocket, ticket_id: str):
+    """
+    Real-Time Live Chat Workspace WebSocket for Support Tickets (/ws/support/{ticket_id}).
+    Validates optional/bearer Supabase JWT if supplied, subscribes to `support_ticket:{ticket_id}`,
+    and broadcasts chat messages, typing indicators, and ticket updates across nodes.
+    """
+    import uuid as uuid_lib
+    from app.core.database import AsyncSessionLocal
+    from app.core.security import decode_supabase_jwt
+    from app.models.support import SupportTicket, TicketMessage
+
+    token = websocket.query_params.get("token")
+    if not token:
+        auth_header = websocket.headers.get("authorization", "")
+        if auth_header.lower().startswith("bearer "):
+            token = auth_header[7:].strip()
+
+    sender_user_id = None
+    if token:
+        try:
+            payload = await decode_supabase_jwt(token)
+            sender_user_id = uuid_lib.UUID(str(payload.get("sub")))
+        except Exception:
+            await websocket.close(code=4401)
+            return
+
+    channel = f"support_ticket:{ticket_id}"
+    await ws_manager.connect(websocket, channel)
+    await websocket.send_text(
+        orjson.dumps(
+            {
+                "type": "connection_established",
+                "channel": channel,
+                "ticket_id": ticket_id,
+                "status": "connected",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+        ).decode("utf-8")
+    )
+
+    try:
+        while True:
+            message_text = await websocket.receive_text()
+            if message_text == "ping":
+                await websocket.send_text("pong")
+                continue
+
+            try:
+                payload = json.loads(message_text)
+            except Exception:
+                continue
+
+            msg_type = payload.get("type", "chat_message")
+            if msg_type == "typing":
+                await ws_manager.broadcast_to_channel(
+                    channel,
+                    {
+                        "type": "typing",
+                        "ticket_id": ticket_id,
+                        "sender_name": payload.get("sender_name", "Agent"),
+                        "is_typing": bool(payload.get("is_typing", True)),
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                    },
+                )
+            elif msg_type in ("chat_message", "reply", "internal_note"):
+                body_text = str(payload.get("message") or "").strip()
+                if not body_text:
+                    continue
+                is_internal = msg_type == "internal_note" or bool(payload.get("is_internal", False))
+                sender_name = str(payload.get("sender_name") or "Support Agent")
+                sender_type = str(payload.get("sender_type") or "agent")
+                attachments = payload.get("attachments") or []
+                saved_data = {
+                    "id": str(uuid_lib.uuid4()),
+                    "ticket_id": ticket_id,
+                    "user_id": str(sender_user_id) if sender_user_id else None,
+                    "sender_name": sender_name,
+                    "sender_type": sender_type,
+                    "message": body_text,
+                    "is_internal": is_internal,
+                    "attachments": attachments,
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                }
+                # Persist message to database if ticket_id is a valid UUID
+                try:
+                    tid_uuid = uuid_lib.UUID(ticket_id)
+                    async with AsyncSessionLocal() as db:
+                        from sqlalchemy import select
+                        t_row = (
+                            await db.execute(select(SupportTicket).where(SupportTicket.id == tid_uuid))
+                        ).scalar_one_or_none()
+                        if t_row:
+                            if sender_type == "agent" and not is_internal and t_row.first_responded_at is None:
+                                t_row.first_responded_at = datetime.now(timezone.utc)
+                            db_msg = TicketMessage(
+                                ticket_id=tid_uuid,
+                                user_id=sender_user_id,
+                                sender_name=sender_name,
+                                sender_type=sender_type,
+                                message=body_text,
+                                is_internal=is_internal,
+                                attachments=attachments,
+                            )
+                            db.add(db_msg)
+                            await db.commit()
+                            saved_data["id"] = str(db_msg.id)
+                            saved_data["created_at"] = db_msg.created_at.isoformat()
+                except Exception as db_exc:
+                    logger.debug(f"Support WS persistence skipped: {db_exc}")
+
+                await ws_manager.broadcast_to_channel(
+                    channel,
+                    {
+                        "type": "internal_note" if is_internal else "new_message",
+                        "ticket_id": ticket_id,
+                        "data": saved_data,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                    },
+                )
     except WebSocketDisconnect:
         await ws_manager.disconnect(websocket, channel)
 

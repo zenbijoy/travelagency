@@ -4,6 +4,9 @@
  * Fully typed and equipped with live Supabase querying & enterprise fallbacks.
  */
 
+import { Platform } from "react-native";
+import * as FileSystem from "expo-file-system/legacy";
+import * as Sharing from "expo-sharing";
 import { supabase } from "@/utils/supabase";
 import { logger } from "@/utils/logger";
 import { apiClient } from "./apiClient";
@@ -942,6 +945,8 @@ export const bookingAdminService = {
       if (params?.vertical && params.vertical !== "all") {
         if (params.vertical === "tour_package" || params.vertical === "tour") {
           query = query.in("product_type", ["tour", "package"]);
+        } else if (params.vertical === "vehicle") {
+          query = query.in("product_type", ["vehicle", "car"]);
         } else {
           query = query.eq("product_type", params.vertical);
         }
@@ -1151,6 +1156,69 @@ export const bookingAdminService = {
     } catch (err) {
       logger.error("Error adding internal note:", err);
       return false;
+    }
+  },
+
+  async downloadBookingPdf(
+    bookingId: string,
+    kind: "voucher" | "invoice",
+    bookingRef: string
+  ): Promise<{ success: boolean; error?: string }> {
+    try {
+      const configured = process.env.EXPO_PUBLIC_API_URL;
+      const baseUrl = configured
+        ? Platform.OS === "android" && configured.includes("localhost")
+          ? configured.replace("localhost", "10.0.2.2")
+          : configured
+        : Platform.OS === "android"
+        ? "http://10.0.2.2:8000/api/v1"
+        : "http://localhost:8000/api/v1";
+
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData?.session?.access_token;
+      const pdfUrl = `${baseUrl.replace(/\/+$/, "")}/admin/bookings/${bookingId}/${kind}.pdf`;
+      const fileName = `${kind}-${bookingRef || bookingId}.pdf`;
+
+      if (Platform.OS === "web" && typeof window !== "undefined" && typeof document !== "undefined") {
+        const res = await fetch(pdfUrl, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (!res.ok) {
+          return { success: false, error: `Server returned HTTP ${res.status}` };
+        }
+        const blob = await res.blob();
+        const blobUrl = URL.createObjectURL(blob);
+        try {
+          const anchor = document.createElement("a");
+          anchor.href = blobUrl;
+          anchor.setAttribute("download", fileName);
+          anchor.style.display = "none";
+          document.body.appendChild(anchor);
+          anchor.click();
+          document.body.removeChild(anchor);
+        } finally {
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+        }
+        return { success: true };
+      }
+
+      const targetUri = `${FileSystem.documentDirectory || FileSystem.cacheDirectory}${fileName}`;
+      const dl = await FileSystem.downloadAsync(pdfUrl, targetUri, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (dl.status >= 400) {
+        return { success: false, error: `Download failed (HTTP ${dl.status})` };
+      }
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(dl.uri, {
+          mimeType: "application/pdf",
+          dialogTitle: `${kind === "voucher" ? "E-Voucher" : "Invoice"} — ${bookingRef}`,
+        });
+      }
+      return { success: true };
+    } catch (err: any) {
+      logger.error("Error downloading booking PDF:", err);
+      return { success: false, error: err?.message || "PDF download failed" };
     }
   },
 };

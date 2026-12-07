@@ -14,11 +14,26 @@ import {
   ChevronRight,
   LogOut,
   UserCheck,
-  Images
+  Images,
+  Settings,
+  DatabaseBackup,
+  CalendarCheck2,
+  Percent,
+  Tag,
+  Megaphone,
+  Compass,
+  Car,
+  MessageSquareWarning,
+  Headphones,
+  BarChart3,
+  FileSpreadsheet,
+  Plane,
+  BellRing,
+  Globe
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { Badge } from '@/components/ui/Badge';
-import { AdminRole } from '@/types';
+import { AdminRole, ROLE_LABELS } from '@/types';
 
 interface NavItem {
   id: string;
@@ -40,7 +55,7 @@ interface AdminSidebarProps {
 }
 
 export const AdminSidebar: React.FC<AdminSidebarProps> = ({ currentPath, onNavigate }) => {
-  const { user, role, logout } = useAuth();
+  const { user, role, canAccessModule, logout } = useAuth();
 
   const navGroups: NavGroup[] = [
     {
@@ -52,36 +67,80 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ currentPath, onNavig
     {
       group: 'Tenants & Onboarding',
       items: [
-        { id: 'agencies', label: 'B2B Agencies', path: '/tenants/agencies', icon: Building2 },
-        { id: 'kyc', label: 'KYC Review Queue', path: '/tenants/kyc', icon: FileCheck2 },
-        { id: 'hotels', label: 'Hotel Inventory', path: '/tenants/hotels', icon: Hotel },
-        { id: 'tourism-images', label: 'Tourism Image Intel', path: '/tourism/images', icon: Images }
-      ]
+        { id: 'users', label: 'Customers & CRM', path: '/users', icon: UserCheck, module: 'users' },
+        { id: 'agencies', label: 'B2B Agencies', path: '/tenants/agencies', icon: Building2, module: 'agencies' },
+        { id: 'kyc', label: 'KYC Review Queue', path: '/tenants/kyc', icon: FileCheck2, module: 'agencies' },
+        { id: 'hotels', label: 'Hotel Inventory', path: '/tenants/hotels', icon: Hotel, module: 'hotels' },
+        { id: 'tourism-images', label: 'Tourism Image Intel', path: '/tourism/images', icon: Images, module: 'destinations' },
+        { id: 'cms', label: 'Website CMS & SEO', path: '/cms', icon: Globe, module: 'cms' }
+      ].filter(item => canAccessModule(item.module || ''))
+    },
+    {
+      group: 'Travel Operations',
+      items: [
+        { id: 'bookings', label: 'All Bookings', path: '/bookings', icon: CalendarCheck2, module: 'bookings' },
+        { id: 'flights', label: 'Flights & GDS Ops', path: '/flights', icon: Plane, module: 'flights' },
+        { id: 'tours', label: 'Tour Packages', path: '/tours', icon: Compass, module: 'tours' },
+        { id: 'guides', label: 'Local Guides & SOS', path: '/guides', icon: UserCheck, module: 'guides' },
+        { id: 'vehicles', label: 'Fleet & Live GPS', path: '/vehicles', icon: Car, module: 'vehicles' },
+        { id: 'reviews', label: 'Reviews & Vibe', path: '/reviews', icon: MessageSquareWarning, module: 'reviews' },
+        { id: 'support', label: 'Support Live Chat', path: '/support', icon: Headphones, module: 'support' }
+      ].filter(item => canAccessModule(item.module || ''))
     },
     {
       group: 'Financial Operations',
       items: [
-        { id: 'transactions', label: 'Transaction Ledger', path: '/oversight/transactions', icon: Receipt },
-        { id: 'gateways', label: 'Payment Gateways', path: '/oversight/gateways', icon: CreditCard },
-        { id: 'refunds', label: 'Refunds & Disputes', path: '/refunds', icon: RotateCcw }
-      ]
+        { id: 'transactions', label: 'Transaction Ledger', path: '/oversight/transactions', icon: Receipt, module: 'payments' },
+        { id: 'gateways', label: 'Payment Gateways', path: '/oversight/gateways', icon: CreditCard, module: 'payments' },
+        { id: 'refunds', label: 'Refunds & Disputes', path: '/refunds', icon: RotateCcw, module: 'refunds' },
+        { id: 'commissions', label: 'Commissions & Payouts', path: '/commissions', icon: Percent, module: 'commissions' }
+      ].filter(item => canAccessModule(item.module || ''))
+    },
+    {
+      group: 'Marketing & Promotions',
+      items: [
+        { id: 'coupons', label: 'Promo Codes', path: '/coupons', icon: Tag, module: 'coupons' },
+        { id: 'campaigns', label: 'Campaigns', path: '/campaigns', icon: Megaphone, module: 'campaigns' },
+        { id: 'notifications', label: 'Notifications Center', path: '/notifications', icon: BellRing, module: 'notifications' }
+      ].filter(item => canAccessModule(item.module || ''))
+    },
+    {
+      group: 'Intelligence & Reports',
+      items: [
+        { id: 'analytics', label: 'Analytics (9 Domains)', path: '/analytics', icon: BarChart3, module: 'analytics' },
+        { id: 'reports', label: 'Report Builder', path: '/reports', icon: FileSpreadsheet, module: 'reports' }
+      ].filter(item => canAccessModule(item.module || ''))
     },
     {
       group: 'Security & Monitoring',
       items: [
-        { id: 'suppliers', label: 'Supplier Telemetry', path: '/suppliers', icon: Activity },
-        { id: 'roles', label: 'Admin RBAC', path: '/rbac/roles', icon: ShieldAlert },
-        { id: 'audit', label: 'Immutable Audit Log', path: '/rbac/audit', icon: ScrollText }
-      ]
+        { id: 'fraud', label: 'Fraud Risk Engine', path: '/fraud', icon: ShieldAlert, module: 'fraud' },
+        { id: 'suppliers', label: 'Supplier Telemetry', path: '/suppliers', icon: Activity, module: 'monitoring' },
+        { id: 'roles', label: 'Admin RBAC', path: '/rbac/roles', icon: ShieldAlert, module: 'rbac' },
+        { id: 'audit', label: 'Immutable Audit Log', path: '/rbac/audit', icon: ScrollText, module: 'audit' },
+        { id: 'system-settings', label: 'System Settings', path: '/system-settings', icon: Settings, module: 'monitoring' },
+        { id: 'backups', label: 'Backup & Recovery', path: '/backups', icon: DatabaseBackup, module: 'monitoring' }
+      ].filter(item => canAccessModule(item.module || ''))
     }
   ];
 
-  const roleColors: Record<AdminRole, 'emerald' | 'blue' | 'purple' | 'amber' | 'slate'> = {
+  const roleColors: Record<AdminRole, 'emerald' | 'blue' | 'purple' | 'amber' | 'slate' | 'rose' | 'navy'> = {
     super_admin: 'purple',
+    main_admin: 'navy',
     ops_admin: 'blue',
+    booking_admin: 'blue',
+    flight_admin: 'blue',
+    hotel_admin: 'emerald',
+    tour_admin: 'emerald',
+    agency_admin: 'emerald',
     finance_admin: 'emerald',
+    accountant_admin: 'emerald',
+    marketing_admin: 'amber',
+    content_admin: 'amber',
     support_admin: 'amber',
-    readonly: 'slate'
+    fraud_admin: 'rose',
+    readonly: 'slate',
+    custom_role: 'slate'
   };
 
   return (
@@ -112,7 +171,10 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ currentPath, onNavig
             <div className="space-y-1">
               {group.items.map((item) => {
                 const Icon = item.icon;
-                const isActive = currentPath === item.path;
+                const isActive =
+                  item.path === '/'
+                    ? currentPath === '/'
+                    : currentPath === item.path || currentPath.startsWith(`${item.path}/`);
 
                 return (
                   <button
@@ -151,7 +213,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ currentPath, onNavig
             <span className="text-[11px] font-medium text-slate-400">Current Role:</span>
           </div>
           <Badge variant={roleColors[role]} size="sm">
-            {role.replace('_', ' ')}
+            {ROLE_LABELS[role] || role.replace('_', ' ')}
           </Badge>
         </div>
 

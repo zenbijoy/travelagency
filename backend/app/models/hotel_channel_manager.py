@@ -9,12 +9,13 @@ Covers:
 - iCal Calendar Feeds (Bi-directional RFC-5545 calendar sync)
 """
 
+import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
-import uuid
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     CheckConstraint,
@@ -22,7 +23,6 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
-    JSON,
     Numeric,
     Text,
     UniqueConstraint,
@@ -63,12 +63,42 @@ class HotelOtaConnection(Base, UUIDMixin, TimestampMixin):
     __table_args__ = (
         UniqueConstraint("hotel_id", "provider", "external_hotel_id", name="uq_hotel_ota_connection"),
         CheckConstraint(
-            "provider IN ('booking_com', 'airbnb', 'shopnojatra', 'agoda', 'expedia', 'ical', 'other')",
+            "provider IN ('booking_com', 'airbnb', 'shopnojatra', 'agoda', 'expedia', 'hotelbeds', 'ical', 'other')",
             name="chk_ota_provider",
         ),
         CheckConstraint(
             "status IN ('inactive', 'active', 'suspended', 'error')",
             name="chk_ota_status",
+        ),
+    )
+
+
+class HotelOtaSyncJob(Base, UUIDMixin, TimestampMixin):
+    """Durable status and error log for OTA sync attempts."""
+    __tablename__ = "hotel_ota_sync_jobs"
+
+    hotel_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("hotels.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    connection_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("hotel_ota_connections.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    job_type: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, default="queued", nullable=False, index=True)
+    payload: Mapped[Dict[str, Any]] = mapped_column(JSON_JSONB, default=dict, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    next_attempt_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "job_type IN ('inventory', 'rates', 'reservation_pull', 'reservation_ack', 'cancellation')",
+            name="chk_hotel_ota_sync_job_type",
+        ),
+        CheckConstraint(
+            "status IN ('queued', 'running', 'completed', 'failed', 'cancelled')",
+            name="chk_hotel_ota_sync_job_status",
         ),
     )
 

@@ -5,8 +5,8 @@ Immutable transaction audit logging with paisa-level precision and strict zero-t
 
 import uuid
 from datetime import datetime, timezone
-from typing import List, Optional
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, Text, event, func
+from typing import Any, Dict, List, Optional
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index, JSON, Text, event, func, Numeric
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -152,6 +152,66 @@ class Payout(Base, UUIDMixin):
             name="chk_payouts_status",
         ),
         CheckConstraint("amount_paisa > 0", name="chk_payouts_amount_positive"),
+    )
+
+
+# ---------------------------------------------------------------------------
+# IMMUTABILITY ENFORCEMENT: ORM listeners matching DB triggers
+# ---------------------------------------------------------------------------
+@event.listens_for(LedgerEntry, "before_update")
+def reject_ledger_entry_update(mapper, connection, target):
+    raise ValueError("Immutable ledger: UPDATE operations are strictly prohibited on ledger_entries")
+
+
+@event.listens_for(LedgerEntry, "before_delete")
+def reject_ledger_entry_delete(mapper, connection, target):
+    raise ValueError("Immutable ledger: DELETE operations are strictly prohibited on ledger_entries")
+
+
+class SettlementRecord(Base, UUIDMixin):
+    """
+    Corresponds to public.settlement_records.
+    Gateway statement line items for automated reconciliation.
+    """
+    __tablename__ = "settlement_records"
+
+    gateway: Mapped[str] = mapped_column(Text, nullable=False, index=True)  # bkash, nagad, rocket, stripe, card, bank
+    gateway_transaction_id: Mapped[str] = mapped_column(Text, nullable=False, index=True)
+    gateway_batch_id: Mapped[Optional[str]] = mapped_column(Text, index=True)
+    gateway_settlement_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    amount: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    fee: Mapped[float] = mapped_column(Numeric(12, 2), default=0.0)
+    net_amount: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    currency: Mapped[str] = mapped_column(Text, default="BDT", nullable=False)
+    status: Mapped[str] = mapped_column(Text, default="pending")  # pending, matched, unmatched, duplicate
+    matched_booking_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("bookings.id", ondelete="SET NULL"), index=True, nullable=True)
+    matched_payment_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("payments.id", ondelete="SET NULL"), index=True, nullable=True)
+    matched_ledger_entry_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("ledger_entries.id", ondelete="SET NULL"), index=True, nullable=True)
+    match_confidence: Mapped[float] = mapped_column(Numeric(3, 2), default=1.0)  # 0.0-1.0
+    match_notes: Mapped[Optional[str]] = mapped_column(Text)
+    raw_data: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        Index("ix_settlement_records_gateway_date", "gateway", "gateway_settlement_date"),
+        Index("ix_settlement_records_status", "status"),
+        CheckConstraint(
+            "status IN ('pending', 'matched', 'unmatched', 'duplicate')",
+            name="chk_settlement_records_status",
+        ),
+        CheckConstraint("match_confidence >= 0 AND match_confidence <= 1", name="chk_settlement_records_confidence"),
     )
 
 

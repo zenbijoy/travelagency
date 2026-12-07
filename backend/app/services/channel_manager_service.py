@@ -4,28 +4,29 @@ Handles two-way OTA synchronization, double-booking prevention locks,
 cross-channel inventory broadcasting, and RFC-5545 iCal export/import.
 """
 
-from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
-import hashlib
 import logging
 import secrets
-from typing import Any, Dict, List, Optional, Tuple
 import uuid
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Any, Dict, List, Optional
 
-from sqlalchemy import and_, or_, select, text
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError, PermissionDeniedError
-from app.models.hotel import Hotel, HotelRoom
-from app.models.hotel_pms import HotelRoomUnit
+from app.models.hotel import Hotel, HotelRoom, HotelRoomAvailability
 from app.models.hotel_channel_manager import (
     HotelChannelMapping,
     HotelDoubleBookingLock,
     HotelIcalFeed,
     HotelOtaConnection,
+    HotelOtaSyncJob,
 )
+from app.models.hotel_pms import HotelRoomUnit
 from app.models.user import HotelStaff
 from app.schemas.hotel_channel_manager import (
+    REDACTED_SECRET_PLACEHOLDER,
     AcquireBookingLockRequest,
     BookingSimulationRequest,
     BookingSimulationResponse,
@@ -34,11 +35,43 @@ from app.schemas.hotel_channel_manager import (
     DoubleBookingCheckRequest,
     DoubleBookingCheckResponse,
     OtaConnectionCreateRequest,
-    REDACTED_SECRET_PLACEHOLDER,
 )
 from app.schemas.user import CurrentUser
 
 logger = logging.getLogger(__name__)
+
+
+class OtaAdapterError(Exception):
+    """Expected provider adapter or remote API failure."""
+
+
+class OtaAdapterNotConfigured(OtaAdapterError):
+    """Raised when a provider's credentials/API implementation are unavailable."""
+
+
+class OtaProviderAdapter:
+    provider = "unknown"
+
+    async def push_inventory(self, connection: HotelOtaConnection, inventory: Dict[str, Any]) -> Dict[str, Any]:
+        raise OtaAdapterNotConfigured(f"{self.provider} inventory adapter is not configured")
+
+
+class BookingComAdapter(OtaProviderAdapter):
+    provider = "booking_com"
+
+
+class ExpediaAdapter(OtaProviderAdapter):
+    provider = "expedia"
+
+
+class HotelbedsAdapter(OtaProviderAdapter):
+    provider = "hotelbeds"
+
+
+OTA_PROVIDER_ADAPTERS: Dict[str, OtaProviderAdapter] = {
+    adapter.provider: adapter()
+    for adapter in (BookingComAdapter, ExpediaAdapter, HotelbedsAdapter)
+}
 
 
 async def verify_hotel_channel_access(
@@ -123,7 +156,7 @@ class ChannelManagerService:
         active_channels = [c.provider for c in connections if c.status == "active"]
         
         # Ensure default supported channels show in health status
-        all_standard_channels = ["booking_com", "airbnb", "shopnojatra"]
+        all_standard_channels = ["booking_com", "expedia", "hotelbeds", "airbnb", "shopnojatra"]
         channel_statuses: Dict[str, Dict[str, Any]] = {}
         for ch in all_standard_channels:
             matched = next((c for c in connections if c.provider == ch), None)
@@ -166,7 +199,15 @@ class ChannelManagerService:
             for c in connections
             if c.last_successful_sync_at
         ]
-        latest_sync = max(sync_timestamps or [datetime.now(timezone.utc)])
+        latest_sync = max(sync_timestamps) if sync_timestamps else None
+        pending_sync_count = (
+            await self.db.execute(
+                select(func.count(HotelOtaSyncJob.id)).where(
+                    HotelOtaSyncJob.hotel_id == hotel_id,
+                    HotelOtaSyncJob.status.in_(("queued", "running")),
+                )
+            )
+        ).scalar_one()
 
         return ChannelSyncHealthOverview(
             hotel_id=hotel_id,
@@ -177,7 +218,7 @@ class ChannelManagerService:
             total_rooms_mapped=len(mappings),
             last_global_sync_at=latest_sync,
             double_bookings_prevented_count=len(locks),
-            pending_sync_count=0,
+            pending_sync_count=pending_sync_count,
             channel_statuses=channel_statuses,
         )
 
@@ -262,22 +303,137 @@ class ChannelManagerService:
             await verify_hotel_channel_access(self.db, hotel_id, current_user)
         stmt = select(HotelOtaConnection).where(HotelOtaConnection.hotel_id == hotel_id)
         conns = list((await self.db.execute(stmt)).scalars().all())
-        now = datetime.now(timezone.utc)
-        synced_channels = []
-        for c in conns:
-            c.last_successful_sync_at = now
-            c.status = "active"
-            c.last_error = None
-            synced_channels.append(c.provider)
-        await self.db.commit()
-        return {
-            "success": True,
-            "hotel_id": str(hotel_id),
-            "synced_at": now.isoformat(),
-            "channels": synced_channels or ["booking_com", "airbnb", "shopnojatra"],
-            "message_bn": "সবগুলো অনলাইন ট্রাভেল এজেন্সিতে (Booking.com, Airbnb, স্বপ্নযাত্রা) সফলভাবে লাইভ সিঙ্ক সম্পন্ন হয়েছে।",
-            "message_en": "Live inventory and rates synchronized successfully across all connected OTAs.",
+        active_connections = [connection for connection in conns if connection.status == "active"]
+        room_rows = list((await self.db.execute(
+            select(HotelRoom).where(HotelRoom.hotel_id == hotel_id, HotelRoom.is_available.is_(True))
+        )).scalars().all())
+        room_ids = [room.id for room in room_rows]
+        inventory_rows = list((await self.db.execute(
+            select(HotelRoomAvailability).where(
+                HotelRoomAvailability.room_id.in_(room_ids),
+                HotelRoomAvailability.available_date >= date.today(),
+                HotelRoomAvailability.available_date <= date.today() + timedelta(days=30),
+            )
+        )).scalars().all()) if room_ids else []
+        inventory_by_room: Dict[uuid.UUID, List[Dict[str, Any]]] = {}
+        for row in inventory_rows:
+            inventory_by_room.setdefault(row.room_id, []).append({
+                "date": row.available_date.isoformat(),
+                "available_count": 0 if row.is_blocked else row.available_count,
+                "price_modifier": float(row.price_modifier or 1),
+                "status": row.block_type if row.is_blocked else "available",
+            })
+        inventory = {
+            "rooms": [
+                {
+                    "room_type_id": str(room.id),
+                    "name": room.name,
+                    "room_type": room.room_type,
+                    "base_price": float(room.base_price_per_night),
+                    "currency": room.currency,
+                    "availability": inventory_by_room.get(room.id, []),
+                }
+                for room in room_rows
+            ],
         }
+
+        results = []
+        for connection in active_connections:
+            now = datetime.now(timezone.utc)
+            job = HotelOtaSyncJob(
+                hotel_id=hotel_id,
+                connection_id=connection.id,
+                job_type="inventory",
+                status="running",
+                attempts=1,
+                payload={
+                    "provider": connection.provider,
+                    "external_hotel_id": connection.external_hotel_id,
+                    "room_count": len(room_rows),
+                    "requested_at": now.isoformat(),
+                },
+            )
+            self.db.add(job)
+            await self.db.flush()
+            await self.db.commit()
+
+            adapter = OTA_PROVIDER_ADAPTERS.get(connection.provider)
+            if adapter is None:
+                error = f"No inventory adapter is registered for provider '{connection.provider}'"
+                job.status = "failed"
+                job.error_message = error
+                job.completed_at = datetime.now(timezone.utc)
+                connection.last_error = error
+                connection.status = "error"
+                results.append({
+                    "provider": connection.provider,
+                    "job_id": str(job.id),
+                    "status": "failed",
+                    "error": error,
+                })
+                await self.db.commit()
+                continue
+
+            try:
+                adapter_result = await adapter.push_inventory(connection, inventory)
+            except OtaAdapterError as exc:
+                error = str(exc)
+                job.status = "failed"
+                job.error_message = error
+                job.completed_at = datetime.now(timezone.utc)
+                connection.last_error = error
+                connection.status = "error"
+                results.append({
+                    "provider": connection.provider,
+                    "job_id": str(job.id),
+                    "status": "failed",
+                    "error": error,
+                })
+            else:
+                completed_at = datetime.now(timezone.utc)
+                job.status = "completed"
+                job.completed_at = completed_at
+                job.payload = {**job.payload, "result": adapter_result}
+                connection.last_successful_sync_at = completed_at
+                connection.last_error = None
+                results.append({
+                    "provider": connection.provider,
+                    "job_id": str(job.id),
+                    "status": "completed",
+                    "result": adapter_result,
+                })
+            await self.db.commit()
+
+        succeeded = [item for item in results if item["status"] == "completed"]
+        failed = [item for item in results if item["status"] == "failed"]
+        synced_at = datetime.now(timezone.utc).isoformat() if succeeded else None
+        return {
+            "success": bool(results) and not failed,
+            "hotel_id": str(hotel_id),
+            "synced_at": synced_at,
+            "channels": results,
+            "message_en": (
+                "Inventory synchronized with all active providers."
+                if results and not failed
+                else "No active OTA connections or provider adapters are not configured; review sync logs."
+            ),
+        }
+
+    async def list_sync_logs(
+        self,
+        hotel_id: uuid.UUID,
+        limit: int = 50,
+        current_user: Optional[CurrentUser] = None,
+    ) -> List[HotelOtaSyncJob]:
+        if current_user is not None:
+            await verify_hotel_channel_access(self.db, hotel_id, current_user)
+        stmt = (
+            select(HotelOtaSyncJob)
+            .where(HotelOtaSyncJob.hotel_id == hotel_id)
+            .order_by(HotelOtaSyncJob.created_at.desc())
+            .limit(min(max(limit, 1), 200))
+        )
+        return list((await self.db.execute(stmt)).scalars().all())
 
     async def list_channel_mappings(
         self,

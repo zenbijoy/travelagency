@@ -109,14 +109,6 @@ VEHICLE_TIER_RATES: Dict[VehicleMode, Dict[str, Any]] = {
     },
 }
 
-# Standard platform promo rules (fallback when SQLite test DB has no promo_codes table)
-PROMO_CATALOG: Dict[str, Dict[str, Any]] = {
-    "SHOPNO10": {"type": "percentage", "amount": Decimal("10"), "min_spend_paisa": 10000, "max_discount_paisa": 20000},
-    "EID15": {"type": "percentage", "amount": Decimal("15"), "min_spend_paisa": 20000, "max_discount_paisa": 30000},
-    "DHAKA50": {"type": "fixed", "amount": Decimal("50"), "min_spend_paisa": 15000, "max_discount_paisa": 5000},
-    "HERITAGE10": {"type": "percentage", "amount": Decimal("10"), "min_spend_paisa": 30000, "max_discount_paisa": 50000},
-}
-
 # In-memory OTP vault mirror for SQLite/unit-test environments where app_private.otp_vault schema does not exist
 _LOCAL_OTP_VAULT: Dict[Tuple[str, str], Dict[str, Any]] = {}
 
@@ -269,18 +261,49 @@ async def mark_otp_consumed(
             entry["consumed_at"] = consumed_at
 
 
-def resolve_promo_discount_paisa(promo_code: Optional[str], subtotal_paisa: int) -> int:
-    """Calculate promo discount in integer paisa using Decimal rounding."""
+async def resolve_promo_discount_paisa(
+    db: AsyncSession,
+    promo_code: Optional[str],
+    subtotal_paisa: int,
+) -> int:
+    """DB-backed promo discount (replaces the removed PROMO_CATALOG hardcoded dict).
+
+    Returns the discount in integer paisa, or 0 when the code is missing,
+    inactive, outside its validity window, or exhausted. Intended to be awaited
+    by async callers (e.g. local_commerce_service).
+    """
     if not promo_code or not promo_code.strip():
         return 0
-    rule = PROMO_CATALOG.get(promo_code.strip().upper())
-    if not rule or subtotal_paisa < rule["min_spend_paisa"]:
+    code = promo_code.strip().upper()
+    from app.models.coupon import PromoCode  # deferred to avoid import cycles
+
+    promo = (
+        await db.execute(select(PromoCode).where(PromoCode.code == code))
+    ).scalar_one_or_none()
+    if not promo or not promo.is_active:
         return 0
-    if rule["type"] == "percentage":
-        raw_disc = _round_paisa(Decimal(subtotal_paisa) * rule["amount"] / Decimal("100"))
-        return min(subtotal_paisa, min(raw_disc, rule["max_discount_paisa"]))
-    fixed_paisa = _round_paisa(rule["amount"] * Decimal("100"))
-    return min(subtotal_paisa, fixed_paisa)
+    now = datetime.now(timezone.utc)
+    if promo.starts_at > now:
+        return 0
+    if promo.expires_at is not None and promo.expires_at <= now:
+        return 0
+    if promo.max_uses_total is not None and promo.redeemed_count >= promo.max_uses_total:
+        return 0
+
+    # Percentage / fixed discount with max-discount cap, floored at subtotal.
+    if promo.discount_type == "percentage":
+        raw_disc = _round_paisa(
+            Decimal(subtotal_paisa) * promo.discount_amount / Decimal("100")
+        )
+        applied = min(subtotal_paisa, raw_disc)
+        if promo.max_discount_paisa is not None and applied > promo.max_discount_paisa:
+            applied = promo.max_discount_paisa
+        return applied
+    fixed_paisa = _round_paisa(promo.discount_amount * Decimal("100"))
+    applied = min(subtotal_paisa, fixed_paisa)
+    if promo.max_discount_paisa is not None and applied > promo.max_discount_paisa:
+        applied = promo.max_discount_paisa
+    return applied
 
 
 class RideService:
@@ -541,7 +564,9 @@ class RideService:
         surged_total = _round_paisa(Decimal(base_fare_paisa + distance_fare_paisa) * applied_surge)
         raw_total = max(int(tier["min_fare_paisa"]), surged_total)
 
-        discount_paisa = resolve_promo_discount_paisa(request.promo_code, raw_total)
+        # Discount is resolved at redemption/checkout via CouponService (DB-backed promo_codes).
+        # Ride quote stores promo_code but applies no hardcoded discount here.
+        discount_paisa = 0
         quoted_fare_paisa = max(0, raw_total - discount_paisa)
 
         estimated_fuel_paisa = _round_paisa(distance_km * tier["fuel_cost_per_km_bdt"] * Decimal("100"))

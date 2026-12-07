@@ -122,6 +122,7 @@ export interface RequestOptions extends RequestInit {
   retries?: number;
   retryDelayMs?: number;
   timeoutMs?: number;
+  responseType?: "json" | "blob";
 }
 
 /**
@@ -138,6 +139,7 @@ export async function apiRequest<T>(
     retries = 2,
     retryDelayMs = 600,
     timeoutMs = 15000,
+    responseType = "json",
     ...rest
   } = options;
 
@@ -169,7 +171,7 @@ export async function apiRequest<T>(
   const method = (rest.method || "GET").toUpperCase();
 
   const reqHeaders: Record<string, string> = {
-    Accept: "application/json",
+    Accept: responseType === "blob" ? "application/pdf" : "application/json",
     "Content-Type": "application/json",
     "X-Correlation-ID": correlationId,
     ...(headers as Record<string, string>),
@@ -258,7 +260,7 @@ export async function apiRequest<T>(
         throw appError;
       }
 
-      return (await response.json()) as T;
+      return (responseType === "blob" ? await response.blob() : await response.json()) as T;
     } catch (err: any) {
       clearTimeout(timeoutTimer);
 
@@ -537,6 +539,20 @@ export const backendApi = {
       headers: options?.headers,
     });
   },
+  patch: <T = any>(endpoint: string, body?: any) =>
+    apiRequest<T>(endpoint, {
+      method: "PATCH",
+      body: body !== undefined && body !== null ? JSON.stringify(body) : undefined,
+    }),
+  put: <T = any>(endpoint: string, body?: any) =>
+    apiRequest<T>(endpoint, {
+      method: "PUT",
+      body: body !== undefined && body !== null ? JSON.stringify(body) : undefined,
+    }),
+  delete: <T = any>(endpoint: string) =>
+    apiRequest<T>(endpoint, { method: "DELETE" }),
+  download: (endpoint: string) =>
+    apiRequest<Blob>(endpoint, { method: "GET", responseType: "blob" }),
 };
 
 export const apiClient = backendApi;

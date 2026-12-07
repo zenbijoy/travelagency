@@ -15,7 +15,6 @@ import {
   TextInput,
   ActivityIndicator,
   Alert,
-  Dimensions,
   RefreshControl,
   Switch,
 } from "react-native";
@@ -24,15 +23,17 @@ import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { marketingService, adminService } from "@/services/adminService";
 import { PromoCode, MarketingCampaign, AdminUser } from "@/types/admin";
 
-
-
 /**
  * Promo Code Card Component
  */
 const PromoCodeCard: React.FC<{
   promo: PromoCode;
   onPress: (promo: PromoCode) => void;
-}> = ({ promo, onPress }) => {
+  onView: (promo: PromoCode) => void;
+  onEdit: (promo: PromoCode) => void;
+  onAnalytics: (promo: PromoCode) => void;
+  onPause: (promo: PromoCode) => void;
+}> = ({ promo, onPress, onView, onEdit, onAnalytics, onPause }) => {
   const isActive =
     new Date() >= new Date(promo.start_date) &&
     new Date() <= new Date(promo.end_date);
@@ -72,16 +73,16 @@ const PromoCodeCard: React.FC<{
           <View
             style={[
               styles.statusBadge,
-              { backgroundColor: isActive ? "#d1fae5" : "#fee2e2" },
+              { backgroundColor: promo.is_active ? "#d1fae5" : "#fee2e2" },
             ]}
           >
             <Text
               style={[
                 styles.statusText,
-                { color: isActive ? "#059669" : "#dc2626" },
+                { color: promo.is_active ? "#059669" : "#dc2626" },
               ]}
             >
-              {isActive ? "Active" : "Inactive"}
+              {promo.is_active ? "Active" : "Inactive"}
             </Text>
           </View>
         </View>
@@ -154,15 +155,19 @@ const PromoCodeCard: React.FC<{
         </View>
 
         <View style={styles.cardFooter}>
-          <TouchableOpacity style={styles.actionButton}>
+          <TouchableOpacity style={styles.actionButton} onPress={() => onView(promo)}>
             <Ionicons name="eye-outline" size={14} color="#667eea" />
             <Text style={styles.actionButtonText}>View</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.actionButton}>
+          <TouchableOpacity style={styles.actionButton} onPress={() => onEdit(promo)}>
             <MaterialCommunityIcons name="pencil" size={14} color="#667eea" />
             <Text style={styles.actionButtonText}>Edit</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.actionButton}>
+          <TouchableOpacity style={styles.actionButton} onPress={() => onPause(promo)}>
+            <Ionicons name={promo.is_active ? "pause-outline" : "play-outline"} size={14} color="#667eea" />
+            <Text style={styles.actionButtonText}>{promo.is_active ? "Pause" : "Activate"}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.actionButton} onPress={() => onAnalytics(promo)}>
             <MaterialCommunityIcons
               name="chart-line"
               size={14}
@@ -182,13 +187,18 @@ const PromoCodeCard: React.FC<{
 const CampaignCard: React.FC<{
   campaign: MarketingCampaign;
   onPress: (campaign: MarketingCampaign) => void;
-}> = ({ campaign, onPress }) => {
+  onView: (campaign: MarketingCampaign) => void;
+  onEdit: (campaign: MarketingCampaign) => void;
+  onAnalytics: (campaign: MarketingCampaign) => void;
+  onPause: (campaign: MarketingCampaign) => void;
+}> = ({ campaign, onPress, onView, onEdit, onAnalytics, onPause }) => {
   const statusColor =
     campaign.status === "active"
       ? "#10b981"
       : campaign.status === "completed"
         ? "#6b7280"
         : "#f59e0b";
+  const isPaused = campaign.status === "paused" || campaign.status === "completed";
 
   return (
     <TouchableOpacity onPress={() => onPress(campaign)}>
@@ -261,27 +271,200 @@ const CampaignCard: React.FC<{
         </View>
 
         <View style={styles.cardFooter}>
-          <TouchableOpacity style={styles.actionButton}>
+          <TouchableOpacity style={styles.actionButton} onPress={() => onView(campaign)}>
             <Ionicons name="eye-outline" size={14} color="#667eea" />
             <Text style={styles.actionButtonText}>View</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.actionButton}>
+          <TouchableOpacity style={styles.actionButton} onPress={() => onEdit(campaign)}>
             <MaterialCommunityIcons name="pencil" size={14} color="#667eea" />
             <Text style={styles.actionButtonText}>Edit</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.actionButton}>
+          <TouchableOpacity style={styles.actionButton} onPress={() => onPause(campaign)}>
             <MaterialCommunityIcons
-              name="pause-circle"
+              name={isPaused ? "play-circle" : "pause-circle"}
               size={14}
               color="#667eea"
             />
-            <Text style={styles.actionButtonText}>Pause</Text>
+            <Text style={styles.actionButtonText}>{isPaused ? "Resume" : "Pause"}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.actionButton} onPress={() => onAnalytics(campaign)}>
+            <MaterialCommunityIcons
+              name="chart-line"
+              size={14}
+              color="#667eea"
+            />
+            <Text style={styles.actionButtonText}>Analytics</Text>
           </TouchableOpacity>
         </View>
       </LinearGradient>
     </TouchableOpacity>
   );
 };
+
+/**
+ * Detail Modal Component
+ */
+const DetailModal: React.FC<{
+  visible: boolean;
+  onClose: () => void;
+  activeTab: "promo" | "campaign";
+  selectedPromo: PromoCode | null;
+  selectedCampaign: MarketingCampaign | null;
+  onToggle: (item: any) => void;
+  onAnalytics: (item: any) => void;
+}> = ({
+  visible,
+  onClose,
+  activeTab,
+  selectedPromo,
+  selectedCampaign,
+  onToggle,
+  onAnalytics,
+}) => {
+  const item = activeTab === "promo" ? selectedPromo : selectedCampaign;
+  if (!item) return null;
+
+  const isPromo = activeTab === "promo";
+  const isActive = isPromo ? item.is_active : item.status === "active";
+
+  return (
+    <Modal
+      transparent={true}
+      visible={visible}
+      onRequestClose={onClose}
+      style={{ flex: 1, justifyContent: "center", alignItems: "center" }}
+    >
+      <TouchableOpacity
+        style={styles.modalBackdrop}
+        onPress={onClose}
+        activeOpacity={0.6}
+      />
+      <View style={styles.modalContainer}>
+        <View style={styles.modalHeader}>
+          <Text style={styles.modalTitle}>
+            {isPromo ? "Promo Code Details" : "Campaign Details"}
+          </Text>
+          <TouchableOpacity style={styles.modalClose} onPress={onClose}>
+            <MaterialCommunityIcons name="close" size={22} color="#6b7280" />
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.modalBody}>
+          {isPromo ? (
+            <>
+              <View style={styles.modalRow}>
+                <Text style={styles.modalLabel}>Code</Text>
+                <Text style={styles.modalValue}>{item.code}</Text>
+              </View>
+              <View style={styles.modalRow}>
+                <Text style={styles.modalLabel}>Description</Text>
+                <Text style={styles.modalValue}>
+                  {(item as any).description || "Discount Code"}
+                </Text>
+              </View>
+              <View style={styles.modalRow}>
+                <Text style={styles.modalLabel}>Type</Text>
+                <Text style={styles.modalValue}>
+                  {item.discount_type === "percentage"
+                    ? `${item.discount_value}%`
+                    : `$${item.discount_value}`}
+                </Text>
+              </View>
+              <View style={styles.modalRow}>
+                <Text style={styles.modalLabel}>Min Order Value</Text>
+                <Text style={styles.modalValue}>
+                  ${(item as any).min_order_value || 0}
+                </Text>
+              </View>
+              <View style={styles.modalRow}>
+                <Text style={styles.modalLabel}>Max Discount</Text>
+                <Text style={styles.modalValue}>
+                  ${(item as any).max_discount || "Unlimited"}
+                </Text>
+              </View>
+              <View style={styles.modalRow}>
+                <Text style={styles.modalLabel}>Usage</Text>
+                <Text style={styles.modalValue}>
+                  {item.current_usage} / {item.max_usage || "∞"}
+                </Text>
+              </View>
+              <View style={styles.modalRow}>
+                <Text style={styles.modalLabel}>Status</Text>
+                <Text style={[styles.modalValue, { color: isActive ? "#059669" : "#dc2626" }]}>
+                  {isActive ? "Active" : "Inactive"}
+                </Text>
+              </View>
+            </>
+          ) : (
+            <>
+              <View style={styles.modalRow}>
+                <Text style={styles.modalLabel}>Campaign</Text>
+                <Text style={styles.modalValue}>{item.campaign_name}</Text>
+              </View>
+              <View style={styles.modalRow}>
+                <Text style={styles.modalLabel}>Type</Text>
+                <Text style={styles.modalValue}>{item.campaign_type.toUpperCase()}</Text>
+              </View>
+              <View style={styles.modalRow}>
+                <Text style={styles.modalLabel}>Message</Text>
+                <Text style={styles.modalValue}>{item.message_content}</Text>
+              </View>
+              <View style={styles.modalRow}>
+                <Text style={styles.modalLabel}>Status</Text>
+                <Text style={[styles.modalValue, { color: statusColor(item.status) }]}>
+                  {item.status?.toUpperCase()}
+                </Text>
+              </View>
+              <View style={styles.modalRow}>
+                <Text style={styles.modalLabel}>Reach</Text>
+                <Text style={styles.modalValue}>{item.sent_count || 0}</Text>
+              </View>
+              <View style={styles.modalRow}>
+                <Text style={styles.modalLabel}>Open</Text>
+                <Text style={styles.modalValue}>{item.open_count || 0}</Text>
+              </View>
+              <View style={styles.modalRow}>
+                <Text style={styles.modalLabel}>Clicks</Text>
+                <Text style={styles.modalValue}>{item.click_count || 0}</Text>
+              </View>
+              <View style={styles.modalRow}>
+                <Text style={styles.modalLabel}>Conversion</Text>
+                <Text style={styles.modalValue}>{item.conversion_count || 0}</Text>
+              </View>
+            </>
+          )}
+        </View>
+
+        <View style={styles.modalActions}>
+          <TouchableOpacity style={styles.modalActionBtn} onPress={() => onToggle(item)}>
+            <MaterialCommunityIcons
+              name={isActive ? "pause" : "play"}
+              size={20}
+              color="#667eea"
+            />
+            <Text style={styles.modalActionText}>
+              {isActive ? "Pause" : "Activate"}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.modalActionBtn} onPress={() => onAnalytics(item)}>
+            <MaterialCommunityIcons name="chart-line" size={20} color="#667eea" />
+            <Text style={styles.modalActionText}>Analytics</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.modalActionBtn} onPress={onClose}>
+            <MaterialCommunityIcons name="close" size={20} color="#dc2626" />
+            <Text style={styles.modalActionText}>Close</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </Modal>
+  );
+};
+
+function statusColor(status: string): string {
+  if (status === "active") return "#059669";
+  if (status === "completed") return "#6b7280";
+  return "#dc2626";
+}
 
 /**
  * Marketing Management Screen
@@ -315,6 +498,7 @@ export const MarketingScreen: React.FC<{ admin: AdminUser | null }> = ({
       }
     } catch (error) {
       console.error("Error loading marketing data:", error);
+      Alert.alert("Failed to load marketing data");
     } finally {
       setLoading(false);
     }
@@ -324,6 +508,56 @@ export const MarketingScreen: React.FC<{ admin: AdminUser | null }> = ({
     setRefreshing(true);
     await loadMarketingData();
     setRefreshing(false);
+  };
+
+  const handleView = (item: any) => {
+    Alert.alert(
+      item.code || item.campaign_name,
+      `ID: ${item.id}\nStatus: ${item.is_active !== undefined ? (item.is_active ? "Active" : "Inactive") : item.status?.toUpperCase()}`
+    );
+  };
+
+  const handleEdit = (item: any) => {
+    if (activeTab === "promo") {
+      setSelectedPromo(item as PromoCode);
+    } else {
+      setSelectedCampaign(item as MarketingCampaign);
+    }
+    setModalVisible(true);
+  };
+
+  const handleAnalytics = (item: any) => {
+    Alert.alert(
+      "Analytics",
+      `Redemptions/Reach: ${item.current_usage ?? item.sent_count ?? 0}\nDiscount/Conversion: ${item.discount_value ?? item.conversion_count ?? 0}`
+    );
+  };
+
+  const handleToggle = async (item: any) => {
+    try {
+      if (activeTab === "promo") {
+        const promo = item as PromoCode;
+        await marketingService.updatePromoCode(promo.id, {
+          is_active: !promo.is_active,
+        });
+        setModalVisible(false);
+        Alert.alert(
+          "Updated",
+          `Promo code ${promo.code} is now ${!promo.is_active ? "active" : "inactive"}`
+        );
+        await loadMarketingData();
+      } else {
+        const campaign = item as MarketingCampaign;
+        const newStatus = campaign.status === "active" ? "paused" : "active";
+        await adminService.updateCampaignStatus?.(campaign.id, newStatus);
+        setModalVisible(false);
+        Alert.alert("Updated", `Campaign is now ${newStatus}`);
+        await loadMarketingData();
+      }
+    } catch (error) {
+      console.error("Toggle failed:", error);
+      Alert.alert("Toggle failed", "Could not update status. Try again.");
+    }
   };
 
   return (
@@ -396,6 +630,10 @@ export const MarketingScreen: React.FC<{ admin: AdminUser | null }> = ({
                   setSelectedPromo(promo);
                   setModalVisible(true);
                 }}
+                onView={(promo) => handleView(promo)}
+                onEdit={(promo) => handleEdit(promo)}
+                onAnalytics={(promo) => handleAnalytics(promo)}
+                onPause={(promo) => handleToggle(promo)}
               />
             ) : (
               <CampaignCard
@@ -404,6 +642,10 @@ export const MarketingScreen: React.FC<{ admin: AdminUser | null }> = ({
                   setSelectedCampaign(campaign);
                   setModalVisible(true);
                 }}
+                onView={(campaign) => handleView(campaign)}
+                onEdit={(campaign) => handleEdit(campaign)}
+                onAnalytics={(campaign) => handleAnalytics(campaign)}
+                onPause={(campaign) => handleToggle(campaign)}
               />
             )
           }
@@ -426,6 +668,16 @@ export const MarketingScreen: React.FC<{ admin: AdminUser | null }> = ({
           }
         />
       )}
+
+      <DetailModal
+        visible={modalVisible}
+        onClose={() => setModalVisible(false)}
+        activeTab={activeTab}
+        selectedPromo={selectedPromo}
+        selectedCampaign={selectedCampaign}
+        onToggle={handleToggle}
+        onAnalytics={handleAnalytics}
+      />
     </View>
   );
 };
@@ -691,6 +943,69 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: "#9ca3af",
     marginTop: 12,
+  },
+  modalBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "rgba(0,0,0,0.5)",
+  },
+  modalContainer: {
+    margin: 24,
+    backgroundColor: "#fff",
+    borderRadius: 16,
+    width: "85%",
+    maxHeight: "85%",
+  },
+  modalHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    padding: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: "#e5e7eb",
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: "700",
+    color: "#111827",
+  },
+  modalClose: {
+    padding: 4,
+  },
+  modalBody: {
+    padding: 16,
+    maxHeight: "60%",
+  },
+  modalRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: "#f3f4f6",
+  },
+  modalLabel: {
+    fontSize: 13,
+    color: "#6b7280",
+  },
+  modalValue: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#111827",
+  },
+  modalActions: {
+    flexDirection: "row",
+    justifyContent: "space-around",
+    padding: 16,
+    borderTopWidth: 1,
+    borderTopColor: "#e5e7eb",
+  },
+  modalActionBtn: {
+    alignItems: "center",
+    gap: 6,
+  },
+  modalActionText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#111827",
   },
 });
 

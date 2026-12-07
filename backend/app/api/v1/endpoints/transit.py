@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, get_db
+from app.api.deps import get_current_user, get_db, require_admin
 from app.schemas.common import StandardResponse
 from app.schemas.transit import (
     IntercityTransitResponse,
@@ -80,6 +80,7 @@ async def get_train_live_tracking(
     summary="Sync Bangladesh Railway Master Timetable Feed",
 )
 async def sync_railway_schedule_feed(
+    current_user: CurrentUser = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
     """Admin / background sync to refresh official Bangladesh Railway intercity timetables."""
@@ -127,6 +128,7 @@ async def search_intercity_transits(
     summary="Sync Intercity Bus & Launch Telemetry",
 )
 async def sync_intercity_transit_feed(
+    current_user: CurrentUser = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
     """Syncs verified bus and launch active fleets and live GPS coordinates."""

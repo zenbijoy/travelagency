@@ -37,7 +37,7 @@ import Svg, {
   Text as SvgText,
   G,
 } from "react-native-svg";
-import { dashboardService, adminService } from "@/services/adminService";
+import { dashboardService, adminService, bookingAdminService } from "@/services/adminService";
 import { supabase } from "@/utils/supabase";
 import { AdminRole } from "@/types/admin";
 import { useRBAC } from "./rbac";
@@ -1222,9 +1222,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               <TouchableOpacity
                 style={styles.downloadTicketBtn}
-                onPress={() => {
-                  Alert.alert("E-Ticket Generated", `E-voucher for ${selectedBooking?.pnr} is ready for printing & dispatch.`);
+                onPress={async () => {
+                  if (!selectedBooking) return;
+                  const res = await bookingAdminService.downloadBookingPdf(
+                    selectedBooking.id,
+                    "voucher",
+                    selectedBooking.pnr
+                  );
                   setActionModalVisible(false);
+                  if (res.success) {
+                    Alert.alert("E-Voucher Downloaded", `Official PDF voucher for ${selectedBooking.pnr} is ready.`);
+                  } else {
+                    Alert.alert("Download Failed", res.error || "Unable to generate e-voucher PDF.");
+                  }
                 }}
               >
                 <MaterialCommunityIcons name="file-pdf-box" size={18} color="#ffffff" />

@@ -79,3 +79,36 @@ class FlightSeat(Base, UUIDMixin):
     is_exit_row: Mapped[bool] = mapped_column(Boolean, default=False)
 
     flight: Mapped["Flight"] = relationship("Flight", back_populates="seats")
+
+
+class FlightPricingRule(Base, TimestampMixin, UUIDMixin):
+    """Admin-configured aviation fare markup, convenience fee & cancellation rules."""
+    __tablename__ = "flight_pricing_rules"
+
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    airline_code: Mapped[Optional[str]] = mapped_column(Text, index=True)  # NULL = all airlines
+    route_pattern: Mapped[Optional[str]] = mapped_column(Text)  # e.g. DAC-CXB or *-DXB
+    cabin_class: Mapped[str] = mapped_column(Text, default="all", nullable=False)  # all, economy, business
+    markup_percent: Mapped[float] = mapped_column(Numeric(6, 2), default=0.0, nullable=False)
+    fixed_fee_bdt: Mapped[float] = mapped_column(Numeric(10, 2), default=0.0, nullable=False)
+    cancellation_fee_bdt: Mapped[float] = mapped_column(Numeric(10, 2), default=500.0, nullable=False)
+    priority: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class FlightDisruption(Base, TimestampMixin, UUIDMixin):
+    """Live aviation schedule disruptions, delays, gate changes & cancellations."""
+    __tablename__ = "flight_disruptions"
+
+    flight_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        ForeignKey("flights.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    flight_number: Mapped[str] = mapped_column(Text, nullable=False, index=True)
+    airline_code: Mapped[str] = mapped_column(Text, nullable=False)
+    disruption_type: Mapped[str] = mapped_column(Text, default="delay", nullable=False)  # delay, cancellation, gate_change, diversion
+    severity: Mapped[str] = mapped_column(Text, default="medium", nullable=False)  # low, medium, high, critical
+    delay_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    reason: Mapped[Optional[str]] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, default="active", nullable=False, index=True)  # active, resolved
+    affected_passengers: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))

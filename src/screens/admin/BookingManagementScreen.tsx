@@ -32,7 +32,18 @@ import { AdminTableRowSkeleton } from "@/components/ui/AdminSkeletons";
 import { BlinkingText } from "@/components/ui/BlinkingText";
 import { EmptyState } from "../../components/ui/EmptyState";
 
-type VerticalFilter = "all" | "flight" | "hotel" | "train" | "bus" | "launch" | "tour";
+type VerticalFilter =
+  | "all"
+  | "flight"
+  | "hotel"
+  | "tour"
+  | "bus"
+  | "train"
+  | "launch"
+  | "guide"
+  | "vehicle"
+  | "insurance"
+  | "visa";
 
 const BookingManagementScreenComponent: React.FC = () => {
   const { admin, hasPermission } = useRBAC();
@@ -279,6 +290,25 @@ const BookingManagementScreenComponent: React.FC = () => {
     );
   };
 
+  const handleDownloadPdf = async (kind: "voucher" | "invoice") => {
+    if (!selectedBooking) return;
+    setExecutingAction(true);
+    const res = await bookingAdminService.downloadBookingPdf(
+      selectedBooking.id,
+      kind,
+      selectedBooking.booking_reference
+    );
+    setExecutingAction(false);
+    if (res.success) {
+      Alert.alert(
+        "PDF Ready",
+        `${kind === "voucher" ? "Official E-Voucher" : "Tax Invoice"} PDF downloaded for ${selectedBooking.booking_reference}.`
+      );
+    } else {
+      Alert.alert("Download Failed", res.error || "Could not generate booking PDF.");
+    }
+  };
+
   // Save Internal Note
   const handleSaveNote = async () => {
     if (!selectedBooking || !actionNotes.trim()) return;
@@ -296,15 +326,26 @@ const BookingManagementScreenComponent: React.FC = () => {
   const getStatusColor = (status: string) => {
     switch (status) {
       case "confirmed":
+      case "ticketed":
+      case "paid":
         return "#10b981";
       case "completed":
         return "#0284c7";
+      case "awaiting_payment":
       case "payment_pending":
+      case "payment_processing":
+      case "processing":
+      case "pending":
+      case "on_hold":
       case "draft":
         return "#f59e0b";
       case "cancelled":
+      case "cancellation_requested":
+      case "failed":
         return "#ef4444";
       case "refunded":
+      case "partially_refunded":
+      case "refund_requested":
         return "#8b5cf6";
       default:
         return "#64748b";
@@ -326,6 +367,15 @@ const BookingManagementScreenComponent: React.FC = () => {
       case "tour":
       case "package":
         return "compass-outline";
+      case "guide":
+        return "account-tie-outline";
+      case "vehicle":
+      case "car":
+        return "car-outline";
+      case "insurance":
+        return "shield-check-outline";
+      case "visa":
+        return "passport";
       default:
         return "ticket-confirmation-outline";
     }
@@ -376,10 +426,14 @@ const BookingManagementScreenComponent: React.FC = () => {
               { id: "all", label: "All Verticals" },
               { id: "flight", label: "Flights ✈️" },
               { id: "hotel", label: "Hotels 🏨" },
-              { id: "train", label: "Trains 🚆" },
-              { id: "bus", label: "Bus 🚌" },
-              { id: "launch", label: "Launch 🚢" },
               { id: "tour", label: "Tour Packages 🌴" },
+              { id: "bus", label: "Bus 🚌" },
+              { id: "train", label: "Trains 🚆" },
+              { id: "launch", label: "Launch 🚢" },
+              { id: "guide", label: "Guides 🧭" },
+              { id: "vehicle", label: "Vehicles 🚗" },
+              { id: "insurance", label: "Insurance 🛡️" },
+              { id: "visa", label: "Visa 🛂" },
             ] as const
           ).map((v) => (
             <TouchableOpacity
@@ -404,7 +458,25 @@ const BookingManagementScreenComponent: React.FC = () => {
 
         {/* Status Filters */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.statusScroll}>
-          {["all", "confirmed", "payment_pending", "completed", "cancelled", "refunded"].map((status) => (
+          {[
+            "all",
+            "draft",
+            "pending",
+            "awaiting_payment",
+            "payment_processing",
+            "paid",
+            "processing",
+            "confirmed",
+            "ticketed",
+            "completed",
+            "cancellation_requested",
+            "cancelled",
+            "refund_requested",
+            "partially_refunded",
+            "refunded",
+            "failed",
+            "on_hold",
+          ].map((status) => (
             <TouchableOpacity
               key={status}
               style={[
@@ -842,6 +914,24 @@ const BookingManagementScreenComponent: React.FC = () => {
                       <Text style={styles.actionBtnText}>Complete</Text>
                     </TouchableOpacity>
                   )}
+
+                  <TouchableOpacity
+                    style={styles.actionBtnSecondary}
+                    onPress={() => handleDownloadPdf("voucher")}
+                    disabled={executingAction}
+                  >
+                    <Feather name="download" size={16} color="#059669" />
+                    <Text style={[styles.actionBtnSecondaryText, { color: "#059669" }]}>PDF Voucher</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.actionBtnSecondary}
+                    onPress={() => handleDownloadPdf("invoice")}
+                    disabled={executingAction}
+                  >
+                    <Feather name="file-text" size={16} color="#0284c7" />
+                    <Text style={styles.actionBtnSecondaryText}>PDF Invoice</Text>
+                  </TouchableOpacity>
 
                   <TouchableOpacity
                     style={styles.actionBtnSecondary}

@@ -109,6 +109,13 @@ class Settings(BaseSettings):
     CELERY_RESULT_BACKEND: str = "redis://localhost:6379/2"
     CELERY_TASK_TIME_LIMIT: int = 300
 
+    # Encrypted PostgreSQL backups stored in a dedicated Cloudflare R2 prefix.
+    BACKUP_ENCRYPTION_KEY: Optional[str] = None
+    BACKUP_R2_PREFIX: str = "admin-backups"
+    BACKUP_RETENTION_DAYS: int = 30
+    BACKUP_TASK_TIME_LIMIT_SECONDS: int = 7200
+    PG_DUMP_BINARY: str = "pg_dump"
+
     # Google Gemini AI
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3.8-flash"

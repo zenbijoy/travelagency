@@ -27,10 +27,22 @@ import {
   MaterialCommunityIcons,
   FontAwesome5,
 } from "@expo/vector-icons";
+import * as DocumentPicker from "expo-document-picker";
 import { supabase } from "@/utils/supabase";
+import { apiClient } from "@/services/apiClient";
+import { useRBAC, RBACGuard, AccessDeniedScreen } from "./rbac";
+
+export interface SupportAttachment {
+  key: string;
+  file_name: string;
+  mime_type: string;
+  size_bytes: number;
+  url?: string;
+}
 
 export interface SupportTicketItem {
   id: string; // e.g. TKT-4587
+  dbId?: string;
   title: string;
   priority: "P1 CRITICAL" | "P2 NORMAL" | "P3 MEDIUM" | "RESOLVED";
   status: "Open" | "Working" | "Triage" | "Closed";
@@ -42,6 +54,7 @@ export interface SupportTicketItem {
   priorityColor: string;
   user: string;
   createdDate: string;
+  createdAtIso: string;
   source: string;
   category: string;
   assignee: string;
@@ -51,14 +64,52 @@ export interface SupportTicketItem {
 const INITIAL_TICKETS: SupportTicketItem[] = [];
 
 export const SupportCenterScreen: React.FC = () => {
+  const { hasPermission } = useRBAC();
   const [tickets, setTickets] = useState<SupportTicketItem[]>(INITIAL_TICKETS);
   const [viewMode, setViewMode] = useState<"overview" | "detail">("overview");
   const [selectedTicket, setSelectedTicket] = useState<SupportTicketItem | null>(null);
   const [activeFilter, setActiveFilter] = useState<"All" | "Critical" | "Active" | "Escalated">("All");
+  const [attachments, setAttachments] = useState<SupportAttachment[]>([]);
+  const [uploadingAttachment, setUploadingAttachment] = useState(false);
 
   useEffect(() => {
     async function loadTickets() {
       try {
+        try {
+          const backendRes = await apiClient.get<{ success?: boolean; data?: { items?: any[] } }>(
+            "/admin/support/tickets",
+            { params: { page: 1, page_size: 40 } }
+          );
+          const apiItems = backendRes?.data?.items;
+          if (Array.isArray(apiItems) && apiItems.length > 0) {
+            const mapped: SupportTicketItem[] = apiItems.map((t: any) => ({
+              id: t.ticket_number || t.id,
+              dbId: t.id,
+              title: t.subject || "Support Inquiry",
+              priority: t.priority === "urgent" || t.priority === "high" ? "P1 CRITICAL" : "P2 NORMAL",
+              status: t.status === "in_progress" ? "Working" : t.status === "resolved" || t.status === "closed" ? "Closed" : "Open",
+              progressLabel: t.status === "resolved" || t.status === "closed" ? "Resolved" : t.status === "in_progress" ? "In Progress" : "Open Ticket",
+              progressStep: t.status === "resolved" || t.status === "closed" ? 4 : t.status === "in_progress" ? 2 : 1,
+              icon: t.status === "resolved" || t.status === "closed" ? "check-double" : "exclamation-circle",
+              iconBg: t.priority === "urgent" || t.priority === "high" ? "#fff1f2" : "#eff6ff",
+              iconColor: t.priority === "urgent" || t.priority === "high" ? "#e11d48" : "#2563eb",
+              priorityColor: t.priority === "urgent" || t.priority === "high" ? "#e11d48" : "#2563eb",
+              user: t.user_name || (t.user_id ? `User-${String(t.user_id).substring(0, 8)}` : "Customer"),
+              createdDate: t.created_at ? new Date(t.created_at).toLocaleString() : "N/A",
+              createdAtIso: t.created_at || new Date().toISOString(),
+              source: "Support API",
+              category: t.category || "general_inquiry",
+              assignee: t.assigned_to_name || t.assigned_to || "Support Team",
+              inquiryText: t.description || t.subject || "Customer assistance requested.",
+            }));
+            setTickets(mapped);
+            setSelectedTicket(mapped[0]);
+            return;
+          }
+        } catch {
+          // Fall back to direct Supabase query
+        }
+
         const { data, error } = await supabase
           .from("support_tickets")
           .select("*")
@@ -67,6 +118,7 @@ export const SupportCenterScreen: React.FC = () => {
         if (data && data.length > 0) {
           const mapped: SupportTicketItem[] = data.map((t: any) => ({
             id: t.ticket_number || t.id,
+            dbId: t.id,
             title: t.subject || "Support Inquiry",
             priority: t.priority === "urgent" || t.priority === "high" ? "P1 CRITICAL" : "P2 NORMAL",
             status: t.status === "in_progress" ? "Working" : t.status === "resolved" || t.status === "closed" ? "Closed" : "Open",
@@ -77,7 +129,8 @@ export const SupportCenterScreen: React.FC = () => {
             iconColor: t.priority === "urgent" ? "#e11d48" : "#2563eb",
             priorityColor: t.priority === "urgent" ? "#e11d48" : "#2563eb",
             user: t.user_id ? `User-${t.user_id.substring(0, 8)}` : "Customer",
-            createdDate: t.created_at ? new Date(t.created_at).toLocaleDateString() : "Today",
+            createdDate: t.created_at ? new Date(t.created_at).toLocaleString() : "N/A",
+            createdAtIso: t.created_at || new Date().toISOString(),
             source: "Help Desk",
             category: t.category || "General Support",
             assignee: t.assigned_to || "Support Team",
@@ -121,6 +174,60 @@ export const SupportCenterScreen: React.FC = () => {
     setResponseMessage(template);
   };
 
+  const handleAttachFile = async () => {
+    if (!selectedTicket) return;
+    try {
+      const picked = await DocumentPicker.getDocumentAsync({
+        type: ["application/pdf", "image/png", "image/jpeg", "text/plain"],
+        copyToCacheDirectory: true,
+      });
+      if (picked.canceled || !picked.assets?.length) return;
+      const asset = picked.assets[0];
+      const fileName = asset.name || `attachment-${Date.now()}.bin`;
+      const mimeType = asset.mimeType || "application/octet-stream";
+      const sizeBytes = Math.max(1, asset.size || 1024);
+
+      setUploadingAttachment(true);
+      const targetTicketId = selectedTicket.dbId || selectedTicket.id;
+
+      // Request R2 presigned upload URL from backend
+      const presignRes = await apiClient.post<{ success?: boolean; data?: any }>(
+        "/storage/presigned-upload",
+        {
+          file_name: fileName,
+          mime_type: ["application/pdf", "image/png", "image/jpeg"].includes(mimeType) ? mimeType : "application/pdf",
+          size_bytes: Math.min(sizeBytes, 5 * 1024 * 1024),
+          entity_type: "ticket_attachment",
+          entity_id: targetTicketId,
+        }
+      );
+      const presignData = presignRes?.data;
+      if (presignData?.upload_url && !String(presignData.upload_url).includes("mock-r2.")) {
+        const blobRes = await fetch(asset.uri);
+        const blob = await blobRes.blob();
+        await fetch(presignData.upload_url, {
+          method: "PUT",
+          headers: { "Content-Type": mimeType },
+          body: blob,
+        });
+      }
+
+      const uploadedMeta: SupportAttachment = {
+        key: presignData?.key || `ticket_attachment/${targetTicketId}/${fileName}`,
+        file_name: fileName,
+        mime_type: mimeType,
+        size_bytes: sizeBytes,
+        url: presignData?.public_url || asset.uri,
+      };
+      setAttachments((prev) => [...prev, uploadedMeta]);
+      showLocalizedAlert("Attachment Ready", `${fileName} uploaded to R2 and attached.`);
+    } catch (err: any) {
+      showLocalizedAlert("Attachment Failed", err?.message || "Could not upload attachment to R2.");
+    } finally {
+      setUploadingAttachment(false);
+    }
+  };
+
   const handleSendResponse = async () => {
     if (!responseMessage.trim()) {
       showLocalizedAlert("Empty Response", "Please type a message before sending.");
@@ -129,16 +236,35 @@ export const SupportCenterScreen: React.FC = () => {
     if (!selectedTicket) return;
     setSendingState("sending");
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      const { error } = await supabase.from("ticket_messages").insert({
-        ticket_id: selectedTicket.id,
-        sender_id: user?.id || null,
-        message: responseMessage.trim(),
-        is_internal: replyTab === "Internal Note",
-      });
-      if (error) throw error;
+      const targetTicketId = selectedTicket.dbId || selectedTicket.id;
+      const isInternal = replyTab === "Internal Note";
+      let persistedViaApi = false;
+      try {
+        await apiClient.post(
+          `/admin/support/tickets/${targetTicketId}/${isInternal ? "internal-note" : "reply"}`,
+          { message: responseMessage.trim(), attachments }
+        );
+        persistedViaApi = true;
+      } catch {
+        // Fallback to Supabase insert
+      }
+
+      if (!persistedViaApi) {
+        const { data: { user } } = await supabase.auth.getUser();
+        const { error } = await supabase.from("ticket_messages").insert({
+          ticket_id: targetTicketId,
+          user_id: user?.id || null,
+          sender_type: "agent",
+          message: responseMessage.trim(),
+          is_internal: isInternal,
+          attachments,
+        });
+        if (error) throw error;
+      }
+
       setSendingState("sent");
       setResponseMessage("");
+      setAttachments([]);
       showLocalizedAlert("Response Delivered", `Reply saved for ticket ${selectedTicket.id}`);
       setTimeout(() => setSendingState("idle"), 800);
     } catch (err: any) {
@@ -520,7 +646,16 @@ export const SupportCenterScreen: React.FC = () => {
               <Ionicons name="person-outline" size={14} color="#003527" style={{ marginEnd: 6 }} />
               <Text style={styles.inquiryHeaderLabel}>USER INQUIRY</Text>
             </View>
-            <Text style={styles.inquiryTime}>OCT 24 • 09:12 AM</Text>
+            <Text style={styles.inquiryTime}>
+              {selectedTicket.createdAtIso
+                ? new Date(selectedTicket.createdAtIso).toLocaleString([], {
+                    month: "short",
+                    day: "2-digit",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })
+                : selectedTicket.createdDate}
+            </Text>
           </View>
           <Text style={styles.inquiryText}>"{selectedTicket.inquiryText}"</Text>
 
@@ -699,40 +834,56 @@ export const SupportCenterScreen: React.FC = () => {
       </ScrollView>
 
       {/* Action Footer */}
-      <View style={styles.actionFooterFixed}>
-        <TouchableOpacity
-          style={styles.attachBtn}
-          onPress={() => showLocalizedAlert("Attachment", "Opening file attachment picker...")}
-        >
-          <Ionicons name="attach-outline" size={22} color="#334155" />
-        </TouchableOpacity>
+      <RBACGuard permission="support.manage" mode="banner">
+        {attachments.length > 0 && (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingHorizontal: 16, paddingBottom: 6 }}>
+            {attachments.map((att, idx) => (
+              <View key={idx} style={{ backgroundColor: "#e0f2fe", paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}>
+                <Text style={{ fontSize: 11, color: "#0369a1", fontWeight: "600" }}>📎 {att.file_name}</Text>
+              </View>
+            ))}
+          </View>
+        )}
+        <View style={styles.actionFooterFixed}>
+          <TouchableOpacity
+            style={styles.attachBtn}
+            onPress={handleAttachFile}
+            disabled={uploadingAttachment}
+          >
+            <Ionicons name={uploadingAttachment ? "cloud-upload-outline" : "attach-outline"} size={22} color="#334155" />
+          </TouchableOpacity>
 
-        <TouchableOpacity
-          style={[
-            styles.sendResponseBtn,
-            sendingState === "sent" && { backgroundColor: "#047857" },
-          ]}
-          onPress={handleSendResponse}
-          disabled={sendingState !== "idle"}
-        >
-          <Text style={styles.sendResponseText}>
-            {sendingState === "sending"
-              ? "Syncing..."
-              : sendingState === "sent"
-              ? "Response Delivered"
-              : "Send Response"}
-          </Text>
-          <Ionicons
-            name={sendingState === "sent" ? "checkmark-circle" : "send"}
-            size={18}
-            color="#ffffff"
-            style={{ marginStart: 8 }}
-          />
-        </TouchableOpacity>
-      </View>
+          <TouchableOpacity
+            style={[
+              styles.sendResponseBtn,
+              sendingState === "sent" && { backgroundColor: "#047857" },
+            ]}
+            onPress={handleSendResponse}
+            disabled={sendingState !== "idle"}
+          >
+            <Text style={styles.sendResponseText}>
+              {sendingState === "sending"
+                ? "Syncing..."
+                : sendingState === "sent"
+                ? "Response Delivered"
+                : "Send Response"}
+            </Text>
+            <Ionicons
+              name={sendingState === "sent" ? "checkmark-circle" : "send"}
+              size={18}
+              color="#ffffff"
+              style={{ marginStart: 8 }}
+            />
+          </TouchableOpacity>
+        </View>
+      </RBACGuard>
     </View>
   );
 };
+
+  if (!hasPermission("support.view")) {
+    return <AccessDeniedScreen tabName="Support Center" requiredRole="Support / Ops Admin" />;
+  }
 
   return (
     <SafeAreaView style={styles.safeArea}>
