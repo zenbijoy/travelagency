@@ -61,7 +61,28 @@ from app.api.v1.endpoints.tickets import router as tickets_router
 from app.api.v1.endpoints.tourism_images import router as tourism_images_router
 from app.api.v1.endpoints.transit import router as transit_router
 from app.api.v1.endpoints.travel_intelligence import router as travel_intelligence_router
+from app.api.v1.endpoints.virtual_tours import router as virtual_tours_router
+from app.api.v1.endpoints.public_reviews import router as public_reviews_router
+from app.api.v1.endpoints.emergency import router as emergency_router
+from app.api.v1.endpoints.voice_assistant import router as voice_assistant_router
+from app.api.v1.endpoints.accessibility import router as accessibility_router
+from app.api.v1.endpoints.bundles import router as bundles_router
+from app.api.v1.endpoints.flash_sales import router as flash_sales_router
+from app.api.v1.endpoints.demand_forecast import router as demand_forecast_router
+from app.api.v1.endpoints.fraud_detection import router as fraud_detection_router
+from app.api.v1.endpoints.support_center import router as support_center_router
+from app.api.v1.endpoints.payment_gateways import router as payment_gateways_router
+from app.api.v1.endpoints.localization import router as localization_router
+from app.api.v1.endpoints.local_experiences import router as local_experiences_router
+from app.api.v1.endpoints.waitlist import router as waitlist_router
 
+from app.api.v1.endpoints.document_wallet import router as document_wallet_router
+from app.api.v1.endpoints.live_trip_tracking import router as live_trip_tracking_router
+from app.api.v1.endpoints.multi_city import router as multi_city_router
+from app.api.v1.endpoints.offline_sync import router as offline_sync_router
+from app.api.v1.endpoints.packing_lists import router as packing_lists_router
+from app.api.v1.endpoints.price_watch import router as price_watch_router
+from app.api.v1.endpoints.trip_expenses import router as trip_expenses_router
 api_v1_router = APIRouter()
 
 api_v1_router.include_router(auth_router)
@@ -118,3 +139,25 @@ api_v1_router.include_router(subscription_lifecycle_router)
 api_v1_router.include_router(group_trips_router)
 api_v1_router.include_router(discovery_router)
 api_v1_router.include_router(tourism_images_router)
+# Phase 1b: customer experience (features 8-12) + growth & commerce (13, 14, 17, 18, 20, 28, 36, 42, 45)
+api_v1_router.include_router(virtual_tours_router)
+api_v1_router.include_router(public_reviews_router)
+api_v1_router.include_router(emergency_router)
+api_v1_router.include_router(voice_assistant_router)
+api_v1_router.include_router(accessibility_router)
+api_v1_router.include_router(bundles_router)
+api_v1_router.include_router(flash_sales_router)
+api_v1_router.include_router(demand_forecast_router)
+api_v1_router.include_router(fraud_detection_router)
+api_v1_router.include_router(support_center_router)
+api_v1_router.include_router(payment_gateways_router)
+api_v1_router.include_router(localization_router)
+api_v1_router.include_router(local_experiences_router)
+api_v1_router.include_router(waitlist_router)
+api_v1_router.include_router(price_watch_router)
+api_v1_router.include_router(multi_city_router)
+api_v1_router.include_router(live_trip_tracking_router)
+api_v1_router.include_router(offline_sync_router)
+api_v1_router.include_router(document_wallet_router)
+api_v1_router.include_router(trip_expenses_router)
+api_v1_router.include_router(packing_lists_router)

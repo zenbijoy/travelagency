@@ -18,7 +18,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.booking import Booking
+from app.models.booking import Booking, BookingPayment
 from app.models.hotel import Hotel, HotelRoom
 from app.models.notification import NotificationOutbox
 from app.models.price_alert import PriceAlert, PriceSnapshot
@@ -433,6 +433,19 @@ async def test_booking_service_outbox_integration(db_session: AsyncSession):
     assert outbox_created.priority == 6
 
     # 2. Confirm Booking
+    # Phase 0: CONFIRMED requires a verified completed payment for the
+    # exact server amount — a bare transaction id no longer confirms.
+    db_session.add(
+        BookingPayment(
+            booking_id=booking_resp.id,
+            payment_method="bkash",
+            payment_status="completed",
+            amount=float(booking_resp.final_price),
+            currency="BDT",
+            transaction_id="TXN-CONFIRM-TEST-01",
+        )
+    )
+    await db_session.commit()
     confirm_req = BookingStatusUpdateRequest(
         target_status=BookingStatus.CONFIRMED,
         payment_transaction_id="TXN-CONFIRM-TEST-01",

@@ -30,6 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.booking import Booking, BookingItem, BookingPassenger, BookingPayment
+from app.models.itinerary import Itinerary
 from app.models.hotel import Hotel, HotelRoom
 from app.models.hotel_pms import HotelFolio, HotelRoomUnit
 from app.models.kyc import KYCDocument, KYCSubmission
@@ -200,6 +201,21 @@ async def test_ticket_and_booking_refund_and_payment_replay_hooks(db_session: As
     idempotency, BookingStatus.REFUNDED alert, and no spurious event on COMPLETED.
     """
     user_id = uuid.uuid4()
+    # Phase 0: the TOUR booking must be priced from a real catalog
+    # itinerary (8000 BDT) — client-supplied unit_price alone no longer
+    # prices a booking.
+    itinerary = Itinerary(
+        id=uuid.uuid4(),
+        creator_id=user_id,
+        title="Sundarbans & Cox Heritage Tour",
+        slug=f"sundarbans-cox-heritage-{uuid.uuid4().hex[:8]}",
+        cover_image="https://example.com/cover.jpg",
+        destination="Cox's Bazar",
+        estimated_budget=8000.0,
+        currency="BDT",
+    )
+    db_session.add(itinerary)
+    await db_session.commit()
     req = BookingCreateRequest(
         product_type=ProductType.TOUR,
         origin_city="Dhaka",
@@ -210,7 +226,7 @@ async def test_ticket_and_booking_refund_and_payment_replay_hooks(db_session: As
         items=[
             BookingItemCreate(
                 product_type=ProductType.TOUR,
-                product_id=uuid.uuid4(),
+                product_id=itinerary.id,
                 product_name="Sundarbans & Cox Heritage Tour",
                 quantity=1,
                 unit_price=8000.0,
@@ -286,6 +302,19 @@ async def test_ticket_and_booking_refund_and_payment_replay_hooks(db_session: As
     # Transition confirmed-equivalent? Wait: COMPLETED -> REFUNDED check VALID_TRANSITIONS or cancel/refund path:
     # Let's create a second confirmed booking and transition directly to REFUNDED.
     b2 = await BookingService.create_booking(db_session, user_id, req)
+    # Phase 0: CONFIRMED requires a verified completed payment for the
+    # exact server amount — a bare transaction id no longer confirms.
+    db_session.add(
+        BookingPayment(
+            booking_id=b2.id,
+            payment_method="bkash",
+            payment_status="completed",
+            amount=float(b2.final_price),
+            currency="BDT",
+            transaction_id="TX-REFUND-2",
+        )
+    )
+    await db_session.commit()
     await BookingService.transition_status(
         db_session,
         b2.id,

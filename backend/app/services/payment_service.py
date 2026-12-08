@@ -14,7 +14,20 @@ from typing import Any, Dict, Optional, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.exceptions import AuthenticationError, BadRequestError, NotFoundError, PermissionDeniedError
+from app.core.exceptions import (
+    AppException,
+    AuthenticationError,
+    BadRequestError,
+    ConflictError,
+    NotFoundError,
+    PermissionDeniedError,
+)
+from app.models.payment import PaymentWebhookLog
+from app.services.payment_verification import (
+    GatewayVerificationBlocked,
+    GatewayVerifier,
+)
+from app.services.pricing import PaymentAmountMismatchError, to_paisa, verify_paid_amount_paisa
 from app.core.security import (
     verify_bkash_webhook_signature,
     verify_card_webhook_signature,
@@ -46,6 +59,18 @@ logger = logging.getLogger(__name__)
 
 
 class PaymentService:
+
+    # Optional live gateway re-query client (see payment_verification.py).
+    # None by default: live re-query is BLOCKED in Phase 0 (no provider
+    # credentials). Set once at startup via set_gateway_verifier().
+    # Confirmation never depends on this being set: HMAC + exact-amount
+    # check below always run. When set, a failed/mismatched re-query
+    # rejects the confirmation.
+    gateway_verifier: GatewayVerifier | None = None
+
+    @classmethod
+    def set_gateway_verifier(cls, verifier: GatewayVerifier | None) -> None:
+        cls.gateway_verifier = verifier
 
     @staticmethod
     async def initiate_payment(
@@ -176,7 +201,61 @@ class PaymentService:
         # Lock booking row for safe state transition
         locked_booking = await booking_repo.lock_booking_for_update(booking.id)
         now = datetime.now(timezone.utc)
-        transitioned_to_confirmed = locked_booking.status != BookingStatus.CONFIRMED.value
+
+        # Phase 0 guards — these run BEFORE any money/points move:
+        #  * cancelled/refunded bookings are terminal: never (re)confirm.
+        #  * already-confirmed/completed bookings are a replay: return
+        #    idempotently WITHOUT re-crediting commission, re-awarding
+        #    loyalty points, or re-recording ledger entries. (Previously
+        #    commission + loyalty ran on every call, even replays.)
+        if locked_booking.status in (BookingStatus.CANCELLED.value, BookingStatus.REFUNDED.value):
+            raise ConflictError(
+                f"Booking {locked_booking.booking_reference} is "
+                f"'{locked_booking.status}' and cannot be confirmed by a payment."
+            )
+        if locked_booking.status in (BookingStatus.CONFIRMED.value, BookingStatus.COMPLETED.value):
+            logger.info(
+                f"[Payment] Replay for already-{locked_booking.status} booking "
+                f"{locked_booking.booking_reference} (tx {transaction_id}): "
+                "no commission/loyalty/ledger side effects."
+            )
+            return locked_booking, None, None
+
+        # Phase 0 — server-side amount verification (the critical fix):
+        # the gateway-reported amount must equal the booking's server-side
+        # final_price to the paisa. ``amount_paid`` was previously accepted
+        # as a parameter and then IGNORED, so a callback claiming 1 BDT
+        # could confirm a 100,000 BDT booking.
+        expected_paisa = to_paisa(locked_booking.final_price)
+        try:
+            verify_paid_amount_paisa(expected_paisa, amount_paid, locked_booking.currency)
+        except PaymentAmountMismatchError as exc:
+            raise ConflictError(
+                f"Payment amount mismatch for booking "
+                f"{locked_booking.booking_reference}: {exc}"
+            ) from exc
+
+        # Phase 0 — optional live gateway re-query (BLOCKED by default).
+        if PaymentService.gateway_verifier is not None:
+            try:
+                await PaymentService.gateway_verifier.verify(
+                    provider=provider,
+                    transaction_id=transaction_id,
+                    expected_amount_paisa=expected_paisa,
+                    currency=locked_booking.currency,
+                )
+            except GatewayVerificationBlocked as exc:
+                raise ConflictError(
+                    "Payment cannot be confirmed: live gateway verification "
+                    f"is unavailable ({exc})"
+                ) from exc
+            except ValueError as exc:
+                raise ConflictError(
+                    "Payment cannot be confirmed: gateway record does not "
+                    f"match this booking ({exc})"
+                ) from exc
+
+        transitioned_to_confirmed = True
         created_tickets = []
 
         # If already confirmed, ensure idempotent completion
@@ -226,6 +305,7 @@ class PaymentService:
             await LedgerService.record_payment(
                 db=db,
                 payment={
+                    "id": payment_record.id,
                     "booking_id": locked_booking.id,
                     "amount": locked_booking.final_price,
                     "currency": locked_booking.currency,
@@ -238,38 +318,43 @@ class PaymentService:
             from app.services.ticket_service import TicketService
             created_tickets = await TicketService.create_tickets_for_booking(db, locked_booking)
 
-        commission_amount: Optional[float] = None
-        # Credit agency commission if booking was booked through a partner agency
-        if locked_booking.agency_id:
-            comm_rate = settings.AGENCY_COMMISSION_PERCENTAGE
-            commission_amount = round(float(locked_booking.final_price) * (comm_rate / 100.0), 2)
-            await agency_repo.credit_commission(
-                agency_id=locked_booking.agency_id,
-                booking_id=locked_booking.id,
-                amount=commission_amount,
-                commission_rate=comm_rate,
-                currency=locked_booking.currency,
-                reference=f"COMM-{transaction_id}",
+        # Phase 0: commission + loyalty are side effects of the FIRST
+        # confirmation only. They now live inside the
+        # `transitioned_to_confirmed` guard; replays return early
+        # above and never reach this code, so points/commission
+        # cannot double.
+            commission_amount: Optional[float] = None
+            # Credit agency commission if booking was booked through a partner agency
+            if locked_booking.agency_id:
+                comm_rate = settings.AGENCY_COMMISSION_PERCENTAGE
+                commission_amount = round(float(locked_booking.final_price) * (comm_rate / 100.0), 2)
+                await agency_repo.credit_commission(
+                    agency_id=locked_booking.agency_id,
+                    booking_id=locked_booking.id,
+                    amount=commission_amount,
+                    commission_rate=comm_rate,
+                    currency=locked_booking.currency,
+                    reference=f"COMM-{transaction_id}",
+                )
+                logger.info(
+                    f"Credited commission {commission_amount} {locked_booking.currency} to agency {locked_booking.agency_id} "
+                    f"for booking {locked_booking.booking_reference}"
+                )
+
+            # Award loyalty points using parameterized points per currency spent
+            points_to_award = round(
+                float(locked_booking.final_price) * settings.LOYALTY_POINTS_PER_CURRENCY_SPENT, 2
+            )
+            await loyalty_repo.award_points(
+                user_id=locked_booking.user_id,
+                points=points_to_award,
+                description=f"Reward for completed booking {locked_booking.booking_reference}",
+                reference_id=transaction_id,
             )
             logger.info(
-                f"Credited commission {commission_amount} {locked_booking.currency} to agency {locked_booking.agency_id} "
+                f"Awarded {points_to_award} loyalty points to user {locked_booking.user_id} "
                 f"for booking {locked_booking.booking_reference}"
             )
-
-        # Award loyalty points using parameterized points per currency spent
-        points_to_award = round(
-            float(locked_booking.final_price) * settings.LOYALTY_POINTS_PER_CURRENCY_SPENT, 2
-        )
-        await loyalty_repo.award_points(
-            user_id=locked_booking.user_id,
-            points=points_to_award,
-            description=f"Reward for completed booking {locked_booking.booking_reference}",
-            reference_id=transaction_id,
-        )
-        logger.info(
-            f"Awarded {points_to_award} loyalty points to user {locked_booking.user_id} "
-            f"for booking {locked_booking.booking_reference}"
-        )
 
         # Stage PaymentSucceededEvent and BookingConfirmedEvent idempotently into transactional outbox
         try:
@@ -426,6 +511,61 @@ class PaymentService:
             return None, None, None
 
     @staticmethod
+    async def _claim_webhook(
+        db: AsyncSession,
+        provider: str,
+        provider_transaction_id: str | None,
+        idempotency_key: str,
+        payload_hash: str,
+        client_ip: str | None,
+    ) -> tuple[PaymentWebhookLog | None, str]:
+        """Claim one webhook delivery before any business processing.
+
+        Returns ``(log, action)`` where action is:
+          * ``"proceed"`` — first delivery (or a retry after a previous
+            attempt failed); process it and finalise the claimed row.
+          * ``"duplicate"`` — this key already processed successfully;
+            return the idempotent duplicate response, process nothing.
+          * ``"retry_later"`` — another worker is processing this key
+            right now (row stuck at "received"); the caller raises
+            409 so the gateway retries later instead of double-processing.
+        """
+        payment_repo = PaymentRepository(db)
+        log, claimed = await payment_repo.claim_webhook_log(
+            provider=provider,
+            provider_transaction_id=provider_transaction_id,
+            idempotency_key=idempotency_key,
+            payload_hash=payload_hash,
+            client_ip=client_ip,
+        )
+        if claimed:
+            return log, "proceed"
+        if log is None:
+            return None, "retry_later"
+        if log.status == "processed":
+            return log, "duplicate"
+        if log.status == "received":
+            return log, "retry_later"
+        # "failed"/"ignored": a previous attempt died before processing.
+        # Reuse the row so a gateway retry can still be processed.
+        log.status = "received"
+        log.payload_hash = payload_hash
+        log.error_message = None
+        await db.flush()
+        return log, "proceed"
+
+    @staticmethod
+    async def _fail_claimed_webhook(
+        db: AsyncSession, webhook_log: PaymentWebhookLog | None, error_message: str
+    ) -> None:
+        """Mark a claimed webhook row failed (so a retry may proceed) and commit."""
+        if webhook_log is None:
+            return
+        payment_repo = PaymentRepository(db)
+        await payment_repo.update_webhook_log_status(webhook_log, "failed", error_message=error_message)
+        await db.commit()
+
+    @staticmethod
     async def process_bkash_webhook(
         db: AsyncSession,
         raw_body: bytes,
@@ -438,9 +578,17 @@ class PaymentService:
         payload_hash = hashlib.sha256(raw_body).hexdigest()
         idempotency_key = f"bkash:{payload.paymentID}:{payload.trxID or ''}"
 
-        # 1. Idempotency Check
-        existing_log = await payment_repo.check_webhook_idempotency(idempotency_key)
-        if existing_log and existing_log.status == "processed":
+        # 1. Phase 0 claim-first idempotency: the audit row is inserted NOW
+        # under the DB unique key, before signature checks or processing.
+        webhook_log, _claim_action = await PaymentService._claim_webhook(
+            db=db,
+            provider="bkash",
+            provider_transaction_id=payload.trxID or payload.paymentID,
+            idempotency_key=idempotency_key,
+            payload_hash=payload_hash,
+            client_ip=client_ip,
+        )
+        if _claim_action == "duplicate":
             logger.info(f"Duplicate bKash webhook ignored idempotently: {idempotency_key}")
             return WebhookResponse(
                 success=True,
@@ -448,41 +596,36 @@ class PaymentService:
                 status="completed",
                 transaction_id=payload.trxID or payload.paymentID,
             )
+        if _claim_action == "retry_later":
+            raise ConflictError("bKash webhook delivery is already being processed; retry later.")
 
         # 2. Strict HMAC-SHA256 Signature Verification
         if not verify_bkash_webhook_signature(raw_body, signature):
-            await payment_repo.record_webhook_log(
-                provider="bkash",
-                provider_transaction_id=payload.trxID or payload.paymentID,
-                signature_verified=False,
-                idempotency_key=idempotency_key,
-                payload_hash=payload_hash,
-                status="failed",
-                error_message="Invalid HMAC-SHA256 signature",
-                client_ip=client_ip,
+            await PaymentService._fail_claimed_webhook(
+                db, webhook_log, "Invalid HMAC-SHA256 signature"
             )
-            await db.commit()
             raise AuthenticationError("Invalid bKash webhook HMAC signature")
 
         # 3. Process Status
         status_str = (payload.transactionStatus or "").lower()
         if status_str in ("completed", "success"):
-            booking, comm, points = await PaymentService._execute_atomic_payment_confirmation(
-                db=db,
-                provider="bkash",
-                transaction_id=payload.trxID or payload.paymentID,
-                booking_reference=payload.merchantInvoiceNumber,
-                amount_paid=float(payload.amount) if payload.amount else None,
-                gateway_payload=payload.model_dump(),
-            )
-            await payment_repo.record_webhook_log(
-                provider="bkash",
-                provider_transaction_id=payload.trxID or payload.paymentID,
-                signature_verified=True,
-                idempotency_key=idempotency_key,
-                payload_hash=payload_hash,
-                status="processed",
-                client_ip=client_ip,
+            try:
+                booking, comm, points = await PaymentService._execute_atomic_payment_confirmation(
+                    db=db,
+                    provider="bkash",
+                    transaction_id=payload.trxID or payload.paymentID,
+                    booking_reference=payload.merchantInvoiceNumber,
+                    amount_paid=float(payload.amount) if payload.amount else None,
+                    gateway_payload=payload.model_dump(),
+                )
+            except AppException as exc:
+                # Amount mismatch / terminal booking / gateway re-query
+                # failure: mark the claim failed so a corrected gateway
+                # retry can still be processed; never confirm the booking.
+                await PaymentService._fail_claimed_webhook(db, webhook_log, str(exc))
+                raise
+            await payment_repo.update_webhook_log_status(
+                webhook_log, "processed", signature_verified=True
             )
             await db.commit()
 
@@ -497,6 +640,10 @@ class PaymentService:
                 loyalty_points_awarded=points,
             )
         else:
+            await payment_repo.update_webhook_log_status(
+                webhook_log, "ignored", signature_verified=True
+            )
+            await db.commit()
             return WebhookResponse(
                 success=False,
                 message=f"bKash transaction status is {payload.transactionStatus}",
@@ -517,47 +664,46 @@ class PaymentService:
         payload_hash = hashlib.sha256(raw_body).hexdigest()
         idempotency_key = f"nagad:{payload.orderId}:{payload.paymentRefId or ''}"
 
-        existing_log = await payment_repo.check_webhook_idempotency(idempotency_key)
-        if existing_log and existing_log.status == "processed":
+        webhook_log, _claim_action = await PaymentService._claim_webhook(
+            db=db,
+            provider="nagad",
+            provider_transaction_id=payload.paymentRefId or payload.orderId,
+            idempotency_key=idempotency_key,
+            payload_hash=payload_hash,
+            client_ip=client_ip,
+        )
+        if _claim_action == "duplicate":
             return WebhookResponse(
                 success=True,
                 message="Duplicate Nagad webhook ignored; already processed",
                 status="completed",
                 transaction_id=payload.paymentRefId or payload.orderId,
             )
+        if _claim_action == "retry_later":
+            raise ConflictError("Nagad webhook delivery is already being processed; retry later.")
 
         if not verify_nagad_webhook_signature(raw_body, signature):
-            await payment_repo.record_webhook_log(
-                provider="nagad",
-                provider_transaction_id=payload.paymentRefId or payload.orderId,
-                signature_verified=False,
-                idempotency_key=idempotency_key,
-                payload_hash=payload_hash,
-                status="failed",
-                error_message="Invalid HMAC-SHA256 signature",
-                client_ip=client_ip,
+            await PaymentService._fail_claimed_webhook(
+                db, webhook_log, "Invalid HMAC-SHA256 signature"
             )
-            await db.commit()
             raise AuthenticationError("Invalid Nagad webhook HMAC signature")
 
         status_str = (payload.status or "").lower()
         if status_str in ("success", "completed"):
-            booking, comm, points = await PaymentService._execute_atomic_payment_confirmation(
-                db=db,
-                provider="nagad",
-                transaction_id=payload.paymentRefId or payload.orderId,
-                booking_reference=payload.orderId,
-                amount_paid=float(payload.amount) if payload.amount else None,
-                gateway_payload=payload.model_dump(),
-            )
-            await payment_repo.record_webhook_log(
-                provider="nagad",
-                provider_transaction_id=payload.paymentRefId or payload.orderId,
-                signature_verified=True,
-                idempotency_key=idempotency_key,
-                payload_hash=payload_hash,
-                status="processed",
-                client_ip=client_ip,
+            try:
+                booking, comm, points = await PaymentService._execute_atomic_payment_confirmation(
+                    db=db,
+                    provider="nagad",
+                    transaction_id=payload.paymentRefId or payload.orderId,
+                    booking_reference=payload.orderId,
+                    amount_paid=float(payload.amount) if payload.amount else None,
+                    gateway_payload=payload.model_dump(),
+                )
+            except AppException as exc:
+                await PaymentService._fail_claimed_webhook(db, webhook_log, str(exc))
+                raise
+            await payment_repo.update_webhook_log_status(
+                webhook_log, "processed", signature_verified=True
             )
             await db.commit()
 
@@ -572,6 +718,10 @@ class PaymentService:
                 loyalty_points_awarded=points,
             )
         else:
+            await payment_repo.update_webhook_log_status(
+                webhook_log, "ignored", signature_verified=True
+            )
+            await db.commit()
             return WebhookResponse(
                 success=False,
                 message=f"Nagad transaction status is {payload.status}",
@@ -592,46 +742,45 @@ class PaymentService:
         payload_hash = hashlib.sha256(raw_body).hexdigest()
         idempotency_key = f"rocket:{payload.rocketTransactionId}"
 
-        existing_log = await payment_repo.check_webhook_idempotency(idempotency_key)
-        if existing_log and existing_log.status == "processed":
+        webhook_log, _claim_action = await PaymentService._claim_webhook(
+            db=db,
+            provider="rocket",
+            provider_transaction_id=payload.rocketTransactionId,
+            idempotency_key=idempotency_key,
+            payload_hash=payload_hash,
+            client_ip=client_ip,
+        )
+        if _claim_action == "duplicate":
             return WebhookResponse(
                 success=True,
                 message="Duplicate Rocket webhook ignored",
                 status="completed",
                 transaction_id=payload.rocketTransactionId,
             )
+        if _claim_action == "retry_later":
+            raise ConflictError("Rocket webhook delivery is already being processed; retry later.")
 
         if not verify_rocket_webhook_signature(raw_body, signature):
-            await payment_repo.record_webhook_log(
-                provider="rocket",
-                provider_transaction_id=payload.rocketTransactionId,
-                signature_verified=False,
-                idempotency_key=idempotency_key,
-                payload_hash=payload_hash,
-                status="failed",
-                error_message="Invalid Rocket HMAC signature",
-                client_ip=client_ip,
+            await PaymentService._fail_claimed_webhook(
+                db, webhook_log, "Invalid Rocket HMAC signature"
             )
-            await db.commit()
             raise AuthenticationError("Invalid Rocket webhook HMAC signature")
 
         if payload.status.upper() == "SUCCESS":
-            booking, comm, points = await PaymentService._execute_atomic_payment_confirmation(
-                db=db,
-                provider="rocket",
-                transaction_id=payload.rocketTransactionId,
-                booking_reference=payload.invoiceNumber,
-                amount_paid=payload.amount,
-                gateway_payload=payload.model_dump(),
-            )
-            await payment_repo.record_webhook_log(
-                provider="rocket",
-                provider_transaction_id=payload.rocketTransactionId,
-                signature_verified=True,
-                idempotency_key=idempotency_key,
-                payload_hash=payload_hash,
-                status="processed",
-                client_ip=client_ip,
+            try:
+                booking, comm, points = await PaymentService._execute_atomic_payment_confirmation(
+                    db=db,
+                    provider="rocket",
+                    transaction_id=payload.rocketTransactionId,
+                    booking_reference=payload.invoiceNumber,
+                    amount_paid=payload.amount,
+                    gateway_payload=payload.model_dump(),
+                )
+            except AppException as exc:
+                await PaymentService._fail_claimed_webhook(db, webhook_log, str(exc))
+                raise
+            await payment_repo.update_webhook_log_status(
+                webhook_log, "processed", signature_verified=True
             )
             await db.commit()
 
@@ -646,6 +795,10 @@ class PaymentService:
                 loyalty_points_awarded=points,
             )
         else:
+            await payment_repo.update_webhook_log_status(
+                webhook_log, "ignored", signature_verified=True
+            )
+            await db.commit()
             return WebhookResponse(
                 success=False,
                 message=f"Rocket status: {payload.status}",
@@ -666,28 +819,29 @@ class PaymentService:
         payload_hash = hashlib.sha256(raw_body).hexdigest()
         idempotency_key = f"stripe:{payload.id}"
 
-        existing_log = await payment_repo.check_webhook_idempotency(idempotency_key)
-        if existing_log and existing_log.status == "processed":
+        webhook_log, _claim_action = await PaymentService._claim_webhook(
+            db=db,
+            provider="stripe",
+            provider_transaction_id=payload.id,
+            idempotency_key=idempotency_key,
+            payload_hash=payload_hash,
+            client_ip=client_ip,
+        )
+        if _claim_action == "duplicate":
             return WebhookResponse(
                 success=True,
                 message="Duplicate Stripe webhook ignored",
                 status="completed",
                 transaction_id=payload.id,
             )
+        if _claim_action == "retry_later":
+            raise ConflictError("Stripe webhook delivery is already being processed; retry later.")
 
         if not verify_stripe_webhook_signature(raw_body, signature):
-            await payment_repo.record_webhook_log(
-                provider="stripe",
-                provider_transaction_id=payload.id,
-                signature_verified=False,
-                idempotency_key=idempotency_key,
-                payload_hash=payload_hash,
-                status="failed",
-                error_message="Invalid Stripe webhook signature",
-                client_ip=client_ip,
+            await PaymentService._fail_claimed_webhook(
+                db, webhook_log, "Invalid Stripe webhook signature"
             )
-            await db.commit()
-            raise AuthenticationError("Invalid Stripe webhook signature")
+            raise AuthenticationError("Invalid Stripe webhook HMAC signature")
 
         if payload.type in ("payment_intent.succeeded", "checkout.session.completed"):
             obj = payload.data.get("object", {})
@@ -696,22 +850,20 @@ class PaymentService:
             amount_cents = obj.get("amount_received") or obj.get("amount_total")
             amount_paid = float(amount_cents) / 100.0 if amount_cents else None
 
-            booking, comm, points = await PaymentService._execute_atomic_payment_confirmation(
-                db=db,
-                provider="stripe",
-                transaction_id=payload.id,
-                booking_reference=booking_ref,
-                amount_paid=amount_paid,
-                gateway_payload=payload.model_dump(),
-            )
-            await payment_repo.record_webhook_log(
-                provider="stripe",
-                provider_transaction_id=payload.id,
-                signature_verified=True,
-                idempotency_key=idempotency_key,
-                payload_hash=payload_hash,
-                status="processed",
-                client_ip=client_ip,
+            try:
+                booking, comm, points = await PaymentService._execute_atomic_payment_confirmation(
+                    db=db,
+                    provider="stripe",
+                    transaction_id=payload.id,
+                    booking_reference=booking_ref,
+                    amount_paid=amount_paid,
+                    gateway_payload=payload.model_dump(),
+                )
+            except AppException as exc:
+                await PaymentService._fail_claimed_webhook(db, webhook_log, str(exc))
+                raise
+            await payment_repo.update_webhook_log_status(
+                webhook_log, "processed", signature_verified=True
             )
             await db.commit()
 
@@ -726,6 +878,10 @@ class PaymentService:
                 loyalty_points_awarded=points,
             )
         else:
+            await payment_repo.update_webhook_log_status(
+                webhook_log, "ignored", signature_verified=True
+            )
+            await db.commit()
             return WebhookResponse(
                 success=True,
                 message=f"Stripe event {payload.type} received (no action needed)",
@@ -746,46 +902,45 @@ class PaymentService:
         payload_hash = hashlib.sha256(raw_body).hexdigest()
         idempotency_key = f"card:{payload.tran_id}:{payload.val_id or ''}"
 
-        existing_log = await payment_repo.check_webhook_idempotency(idempotency_key)
-        if existing_log and existing_log.status == "processed":
+        webhook_log, _claim_action = await PaymentService._claim_webhook(
+            db=db,
+            provider="card",
+            provider_transaction_id=payload.val_id or payload.tran_id,
+            idempotency_key=idempotency_key,
+            payload_hash=payload_hash,
+            client_ip=client_ip,
+        )
+        if _claim_action == "duplicate":
             return WebhookResponse(
                 success=True,
                 message="Duplicate card webhook ignored",
                 status="completed",
                 transaction_id=payload.val_id or payload.tran_id,
             )
+        if _claim_action == "retry_later":
+            raise ConflictError("Card webhook delivery is already being processed; retry later.")
 
         if not verify_card_webhook_signature(raw_body, signature):
-            await payment_repo.record_webhook_log(
-                provider="card",
-                provider_transaction_id=payload.val_id or payload.tran_id,
-                signature_verified=False,
-                idempotency_key=idempotency_key,
-                payload_hash=payload_hash,
-                status="failed",
-                error_message="Invalid card HMAC signature",
-                client_ip=client_ip,
+            await PaymentService._fail_claimed_webhook(
+                db, webhook_log, "Invalid card HMAC signature"
             )
-            await db.commit()
             raise AuthenticationError("Invalid card webhook HMAC signature")
 
         if payload.status.upper() == "VALID":
-            booking, comm, points = await PaymentService._execute_atomic_payment_confirmation(
-                db=db,
-                provider="card",
-                transaction_id=payload.val_id or payload.tran_id,
-                booking_reference=payload.tran_id,
-                amount_paid=payload.amount,
-                gateway_payload=payload.model_dump(),
-            )
-            await payment_repo.record_webhook_log(
-                provider="card",
-                provider_transaction_id=payload.val_id or payload.tran_id,
-                signature_verified=True,
-                idempotency_key=idempotency_key,
-                payload_hash=payload_hash,
-                status="processed",
-                client_ip=client_ip,
+            try:
+                booking, comm, points = await PaymentService._execute_atomic_payment_confirmation(
+                    db=db,
+                    provider="card",
+                    transaction_id=payload.val_id or payload.tran_id,
+                    booking_reference=payload.tran_id,
+                    amount_paid=payload.amount,
+                    gateway_payload=payload.model_dump(),
+                )
+            except AppException as exc:
+                await PaymentService._fail_claimed_webhook(db, webhook_log, str(exc))
+                raise
+            await payment_repo.update_webhook_log_status(
+                webhook_log, "processed", signature_verified=True
             )
             await db.commit()
 
@@ -800,6 +955,10 @@ class PaymentService:
                 loyalty_points_awarded=points,
             )
         else:
+            await payment_repo.update_webhook_log_status(
+                webhook_log, "ignored", signature_verified=True
+            )
+            await db.commit()
             return WebhookResponse(
                 success=False,
                 message=f"Card transaction status: {payload.status}",

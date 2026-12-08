@@ -2,12 +2,16 @@
 Test Booking Atomic Creation, Concurrency, and State Machine.
 """
 
+import hashlib
+import hmac
+import json
 import uuid
 from datetime import datetime, timezone
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.models.flight import Airline, Airport, Flight, FlightSeat
 from app.models.hotel import Hotel, HotelRoom
 from app.models.tenant import Tenant, TenantMembership
@@ -103,14 +107,45 @@ async def test_atomic_booking_creation_and_state_transition(
     assert booking_data["status"] == "payment_pending"
     assert booking_data["booking_reference"].startswith("SJ-")
 
-    # 2. Transition status to confirmed
+    # 2. Phase 0: the owner can NO LONGER confirm their own booking with
+    # an arbitrary transaction id (that was a free-booking hole: no money
+    # moved). Owner confirm attempts are now 403.
     status_resp = await client.patch(
         f"/api/v1/bookings/{booking_id}/status",
         json={"target_status": "confirmed", "payment_transaction_id": "TXN-TEST-1234"},
         headers={"Authorization": f"Bearer {token}"},
     )
-    assert status_resp.status_code == 200
-    assert status_resp.json()["data"]["status"] == "confirmed"
+    assert status_resp.status_code == 403, status_resp.text
+
+    # 2b. Confirm via a validly-signed bKash webhook for the EXACT server
+    # amount instead — this is the only path that confirms a booking.
+    final_price = float(booking_data["final_price"])
+    webhook_payload = {
+        "paymentID": "BKASH-CONCURRENCY-1",
+        "trxID": "TRX-CONCURRENCY-1",
+        "transactionStatus": "Completed",
+        "merchantInvoiceNumber": booking_data["booking_reference"],
+        "amount": f"{final_price:.2f}",
+    }
+    raw_body = json.dumps(webhook_payload).encode("utf-8")
+    signature = hmac.new(
+        settings.BKASH_WEBHOOK_SECRET.encode("utf-8"), raw_body, hashlib.sha256
+    ).hexdigest()
+    webhook_resp = await client.post(
+        "/api/v1/payments/webhook/bkash",
+        content=raw_body,
+        headers={"Content-Type": "application/json", "X-bKash-Signature": signature},
+    )
+    assert webhook_resp.status_code == 200, webhook_resp.text
+    assert webhook_resp.json()["success"] is True
+    assert webhook_resp.json()["booking_reference"] == booking_data["booking_reference"]
+
+    confirmed = await client.get(
+        f"/api/v1/bookings/{booking_id}",
+        headers={"Authorization": f"Bearer {token}", "X-Tenant-Id": str(tenant.id)},
+    )
+    assert confirmed.status_code == 200
+    assert confirmed.json()["data"]["status"] == "confirmed"
 
     # 3. Download official PDF travel voucher
     ticket_resp = await client.get(

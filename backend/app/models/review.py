@@ -79,6 +79,9 @@ class AdminReview(Base, UUIDMixin, TimestampMixin):
 
     status: Mapped[str] = mapped_column(Text, default="pending", nullable=False, index=True)
     moderation_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Phase 1b (Feature 9): helpful votes + review language (migration 20261219).
+    helpful_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    language: Mapped[str] = mapped_column(Text, default="bn", nullable=False)
     moderated_by: Mapped[Optional[uuid.UUID]] = mapped_column(nullable=True)
     moderated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 

@@ -10,6 +10,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional, Tuple
 from sqlalchemy import and_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -44,6 +45,7 @@ from app.schemas.booking import (
     PublicBookingQuoteRequest,
     PublicBookingQuoteResponse,
 )
+from app.services.pricing import to_paisa
 from app.tasks.notification_tasks import send_booking_confirmation_email_task
 from app.tasks.ticket_tasks import generate_travel_ticket_task
 
@@ -376,8 +378,14 @@ class BookingService:
             else quote.expires_at
         )
         if now > expires_at:
+            # Phase 0: do NOT commit mid-transaction here. The session is
+            # rolled back when this exception propagates (see get_db), so
+            # persisting "expired" here would also commit nothing else yet
+            # — but a commit inside the redemption would break atomicity
+            # if inventory had already been touched. Expiry is recomputed
+            # from expires_at on every redeem, so the 410 repeats correctly.
             quote.status = "expired"
-            await db.commit()
+            await db.flush()
             raise AppException(
                 status_code=410,
                 title="Quote Expired",
@@ -527,7 +535,31 @@ class BookingService:
         quote.redeemed_at = now
         quote.redeemed_booking_id = booking.id
 
-        await booking_repo.add(booking)
+        try:
+            await booking_repo.add(booking)
+        except IntegrityError:
+            # Concurrent duplicate submission with the same idempotency key
+            # (or the same quote): the DB unique constraint won the race.
+            # Roll back and return the booking the other request created
+            # instead of failing or creating a second booking.
+            await db.rollback()
+            if idempotency_key:
+                existing = (
+                    await db.execute(
+                        select(Booking).where(
+                            Booking.user_id == user_id,
+                            Booking.idempotency_key == idempotency_key,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if existing is not None:
+                    logger.info(
+                        "[Booking] Idempotency race resolved: returning existing "
+                        f"booking {existing.booking_reference} for key {idempotency_key}"
+                    )
+                    full_existing = await booking_repo.get_booking_with_details(existing.id)
+                    return BookingResponse.model_validate(full_existing)
+            raise ConflictError("Booking quote has already been redeemed.")
 
         # Automated Fraud Risk Scoring (High-risk bookings -> Manual Review / On Hold, never auto-cancelled)
         try:
@@ -571,6 +603,14 @@ class BookingService:
         """
         Atomically reserve hotel rooms or flight seats with row-level locks (FOR UPDATE).
         Delegates to quote redemption whenever `quote_id` is supplied.
+
+        Phase 0: the quote-less path prices ONLY from the server catalog
+        (hotel room / flight base prices). The old fallback to
+        client-supplied ``item.unit_price`` is deleted — without an
+        authoritative catalog price this raises instead of inventing a
+        price. The HTTP endpoint still requires a quote_id; this method
+        remains for internal service callers that already hold catalog
+        items.
         """
         if request.quote_id is not None:
             return await BookingService.redeem_quote_and_create_booking(
@@ -579,6 +619,15 @@ class BookingService:
                 request=request,
                 tenant_id=tenant_id,
                 idempotency_key=idempotency_key,
+            )
+
+        # Phase 0: quote-less creation requires at least one item with an
+        # authoritative catalog price. An empty item list would otherwise
+        # create a zero-price booking.
+        if not request.items:
+            raise BadRequestError(
+                "At least one catalog item is required to create a booking "
+                "without a server-issued quote."
             )
 
         hotel_repo = HotelRepository(db)
@@ -648,17 +697,33 @@ class BookingService:
                 ).scalar_one_or_none()
                 if itin and itin.estimated_budget is not None and float(itin.estimated_budget) > 0:
                     authoritative_unit_paisa = _to_paisa(itin.estimated_budget)
-                elif item.unit_price is not None:
-                    authoritative_unit_paisa = _to_paisa(item.unit_price)
                 else:
-                    raise BadRequestError("quote_id is required for booking pricing.")
-            elif item.unit_price is not None:
-                authoritative_unit_paisa = _to_paisa(item.unit_price)
+                    # Phase 0: no catalog price -> no booking. The old
+                    # fallback to client-supplied item.unit_price is
+                    # deleted; use a server-issued quote instead.
+                    raise BadRequestError(
+                        "No authoritative catalog price for this tour/package. "
+                        "Create a server-issued quote first (POST /api/v1/bookings/quotes)."
+                    )
             else:
-                raise BadRequestError("quote_id is required for booking pricing.")
+                # Phase 0: client-supplied item.unit_price is never trusted.
+                # Only catalog-priced hotel/flight items (above) or a
+                # server-issued quote may price a booking.
+                raise BadRequestError(
+                    "No authoritative catalog price for this product type. "
+                    "Create a server-issued quote first (POST /api/v1/bookings/quotes)."
+                )
 
             resolved_unit_prices_paisa[idx] = authoritative_unit_paisa
             subtotal_paisa += authoritative_unit_paisa * item.quantity
+
+        # Phase 0: a zero subtotal means the catalog yielded no payable
+        # price — never create a free booking from it.
+        if subtotal_paisa <= 0:
+            raise BadRequestError(
+                "No payable catalog price could be resolved for these items. "
+                "Create a server-issued quote first (POST /api/v1/bookings/quotes)."
+            )
 
         # Check individual flight seats if passengers selected specific seat UUIDs
         for passenger in request.passengers:
@@ -821,25 +886,44 @@ class BookingService:
                     f"Allowed next states: {[s.value for s in allowed]}"
                 )
 
+        # Phase 0: CONFIRMED requires a payment that a gateway webhook
+        # (or a verified manual process) has ALREADY recorded as completed,
+        # with the exact server amount. This check runs BEFORE any mutation:
+        # a caller-supplied transaction id alone never confirms a booking
+        # (previously any booking owner could pass an arbitrary id here and
+        # get a free CONFIRMED booking with no money moving), and a rejected
+        # confirmation must not leave a mutated status behind for a later
+        # commit to persist.
+        if target_status == BookingStatus.CONFIRMED:
+            verified_payment_stmt = select(BookingPayment).where(
+                BookingPayment.booking_id == booking.id,
+                BookingPayment.payment_status == "completed",
+            )
+            if request.payment_transaction_id:
+                verified_payment_stmt = verified_payment_stmt.where(
+                    BookingPayment.transaction_id == request.payment_transaction_id
+                )
+            verified_payment = (
+                await db.execute(verified_payment_stmt)
+            ).scalar_one_or_none()
+            if verified_payment is None:
+                raise ConflictError(
+                    "Booking cannot be confirmed: no verified completed "
+                    "payment exists for this booking. Confirmations happen "
+                    "only after a gateway webhook verifies the exact amount."
+                )
+            if to_paisa(verified_payment.amount) != to_paisa(booking.final_price):
+                raise ConflictError(
+                    "Booking cannot be confirmed: verified payment amount "
+                    "does not equal the booking final price."
+                )
+
         now = datetime.now(timezone.utc)
         booking.status = target_status.value
 
         if target_status == BookingStatus.CONFIRMED:
             booking.confirmed_at = now
             booking.flow_step = "voucher_issued"
-
-            # Create or complete payment transaction record if transaction ID supplied
-            if request.payment_transaction_id:
-                payment_record = BookingPayment(
-                    booking_id=booking.id,
-                    payment_method="online",
-                    payment_status="completed",
-                    amount=booking.final_price,
-                    currency=booking.currency,
-                    transaction_id=request.payment_transaction_id,
-                    processed_at=now,
-                )
-                db.add(payment_record)
 
             # Create offline-capable, tamper-proof signed e-tickets inside transaction
             from app.services.ticket_service import TicketService

@@ -2397,3 +2397,143 @@ export interface AgencyAnalyticsComparison {
   best_performer?: AgencyAnalyticsAgencyRow | null;
   total_agencies: number;
 }
+
+/* ------------------------------------------------------------------ */
+/* Phase 1a customer features 1-7 (ShopnoJatra)                        */
+/* Money is integer paisa. Forecasts are estimates, never promises.    */
+/* ------------------------------------------------------------------ */
+
+export interface Phase1aPriceForecast {
+  route_key: string;
+  travel_date: string;
+  current_price_paisa: number;
+  estimated_price_paisa: number | null;
+  lower_bound_paisa: number | null;
+  upper_bound_paisa: number | null;
+  moving_average_paisa: number | null;
+  seasonal_baseline_paisa: number | null;
+  median_price_paisa: number | null;
+  samples_used: number;
+  verdict: 'WAIT' | 'STABLE' | 'BUY_NOW' | 'insufficient_data';
+  confidence: 'none' | 'low' | 'medium';
+  disclaimer: string;
+}
+
+export interface Phase1aAlertEvaluation {
+  id: string;
+  alert_id: string;
+  evaluated_at: string;
+  snapshot_price_paisa: number;
+  median_price_paisa: number | null;
+  rule_triggered: string;
+  triggered: boolean;
+  suppressed: boolean;
+  suppress_reason: 'none' | 'cooldown' | 'duplicate' | 'quiet_hours';
+  notified_at: string | null;
+}
+
+export interface Phase1aMultiCityLeg {
+  id?: string;
+  seq: number;
+  origin: string;
+  destination: string;
+  depart_date: string;
+  transport_type: 'flight' | 'train' | 'bus' | 'launch' | 'car';
+  transport_price_paisa: number;
+  transport_provider?: string | null;
+  hotel_name?: string | null;
+  hotel_price_paisa_per_night: number;
+  nights: number;
+  notes?: string | null;
+}
+
+export interface Phase1aMultiCityTrip {
+  id: string;
+  user_id: string;
+  title: string;
+  currency: string;
+  status: 'draft' | 'confirmed' | 'cancelled';
+  total_price_paisa: number;
+  version_no: number;
+  legs: Phase1aMultiCityLeg[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Phase1aLiveProviderStatus {
+  configured: boolean;
+  status: 'BLOCKED' | 'MOCK_ONLY' | 'LIVE';
+  provider: string | null;
+  reason: string;
+  mock_available: boolean;
+}
+
+export interface Phase1aLiveTripEvent {
+  id: string;
+  subscription_id: string;
+  event_key: string;
+  event_type: string;
+  occurred_at: string;
+  payload: Record<string, unknown>;
+  is_mock: boolean;
+}
+
+export type Phase1aDocType = 'passport' | 'visa' | 'ticket' | 'nid' | 'other';
+
+export interface Phase1aDocumentItem {
+  id: string;
+  user_id: string;
+  doc_type: Phase1aDocType;
+  title: string;
+  file_key: string | null;
+  mime_type: string | null;
+  size_bytes: number | null;
+  expires_on: string | null;
+  created_at: string;
+}
+
+export interface Phase1aTripExpense {
+  id: string;
+  trip_ref: string;
+  category: string;
+  amount_minor: number;
+  currency: string;
+  rate_snapshot_id: string | null;
+  amount_bdt_paisa: number;
+  paid_by: string;
+  note: string | null;
+  spent_on: string;
+}
+
+export interface Phase1aSettlement {
+  id: string;
+  trip_ref: string;
+  from_member: string;
+  to_member: string;
+  amount_bdt_paisa: number;
+  status: string;
+}
+
+export interface Phase1aPackingItem {
+  id: string;
+  list_id: string;
+  name: string;
+  category: 'clothing' | 'rain' | 'health' | 'documents' | 'gear';
+  required: boolean;
+  checked: boolean;
+  reason: string | null;
+}
+
+export interface Phase1aPackingList {
+  id: string;
+  user_id: string;
+  trip_ref: string | null;
+  destination: string;
+  start_date: string;
+  end_date: string;
+  source_kind: 'forecast' | 'climate';
+  forecast_status: 'ok' | 'blocked_no_provider' | 'climate_only';
+  weather_snapshot: Record<string, unknown>;
+  items: Phase1aPackingItem[];
+  created_at: string;
+}

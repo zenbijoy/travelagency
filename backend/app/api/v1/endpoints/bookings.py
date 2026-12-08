@@ -244,6 +244,17 @@ async def update_booking_status(
     if not (is_owner or is_admin):
         raise PermissionDeniedError("Only the booking owner or an administrator can update booking status")
 
+    # Phase 0: an owner may only CANCEL their own booking. Previously an
+    # owner could transition PENDING_PAYMENT -> CONFIRMED (a valid graph
+    # edge) and, with any transaction id, get a free confirmed booking.
+    # CONFIRMED/COMPLETED/REFUNDED now require an admin, and the service
+    # additionally requires a verified completed payment for CONFIRMED.
+    if not is_admin and request.target_status != BookingStatus.CANCELLED:
+        raise PermissionDeniedError(
+            "Only an administrator can move a booking to "
+            f"'{request.target_status.value}'. Owners may only cancel."
+        )
+
     # Only admin with bookings.modify permission can request administrative override
     if request.admin_override and not is_admin:
         request.admin_override = False
@@ -332,6 +343,14 @@ async def dispatch_booking_confirmation(
     if not booking:
         raise NotFoundError("Booking", booking_id)
 
+    # Phase 0: previously any authenticated user could trigger SMS/push
+    # for any booking (no ownership check at all).
+    is_owner = booking.user_id == current_user.id
+    is_admin = current_user.has_admin_permission("bookings.view")
+    is_assigned_agency = booking.agency_id and booking.agency_id == current_user.agency_id
+    if not (is_owner or is_admin or is_assigned_agency):
+        raise PermissionDeniedError("You do not have permission to dispatch confirmation for this booking")
+
     # Resolve phone number
     target_phone = phone_number
     if not target_phone and booking.passengers:
@@ -409,109 +428,3 @@ async def dispatch_booking_confirmation(
             "recipient_phone": norm_phone,
         },
     )
-
-
-
-@router.post("/{booking_id}/confirmation-dispatch", response_model=StandardResponse[dict])
-async def dispatch_booking_confirmation(
-    booking_id: uuid.UUID,
-    phone_number: Optional[str] = Query(None, description="Mobile number for SMS notification"),
-    device_token: Optional[str] = Query(None, description="FCM / Expo device push token"),
-    current_user: CurrentUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """
-    Dispatch real-time booking confirmation notifications via Grameenphone / Banglalink SMS
-    and Firebase Cloud Messaging (FCM) Push.
-    """
-    booking_repo = BookingRepository(db)
-    booking = await booking_repo.get_booking_with_details(booking_id)
-    if not booking:
-        raise NotFoundError("Booking", booking_id)
-
-    recipient_phone = phone_number or getattr(current_user, "phone", None)
-    if not recipient_phone and booking.passengers:
-        recipient_phone = booking.passengers[0].phone
-
-    pnr_text = ""
-    # Check if flight GDS PNR exists
-    from app.models.flight_gds import FlightGdsBooking
-    from sqlalchemy import select
-    gds_stmt = select(FlightGdsBooking).where(FlightGdsBooking.booking_id == booking.id)
-    gds_booking = (await db.execute(gds_stmt)).scalar_one_or_none()
-    if gds_booking:
-        pnr_text = f"এয়ারলাইন PNR: {gds_booking.pnr_code}। "
-
-    sms_text = (
-        f"স্বপ্নযাত্রা বুকিং নিশ্চিত! {pnr_text}রেফারেন্স: {booking.booking_reference}। "
-        f"গন্তব্য: {booking.destination_city}। মোট: {booking.final_price} {booking.currency}। "
-        f"যাত্রা শুভ হোক!"
-    )
-
-    from app.notifications.delivery.sms import SmsDeliveryAdapter, detect_operator, normalize_phone_e164
-    from app.notifications.delivery.push import PushDeliveryAdapter
-    from app.models.transit import SmsDispatchLog
-
-    sms_adapter = SmsDeliveryAdapter()
-    push_adapter = PushDeliveryAdapter()
-    sms_status = "skipped"
-    operator = "unknown"
-
-    if recipient_phone:
-        normalized = normalize_phone_e164(recipient_phone)
-        if normalized:
-            operator = detect_operator(normalized)
-            sms_res = await sms_adapter.deliver(
-                recipient=normalized,
-                title="স্বপ্নযাত্রা টিকিট কনফার্মেশন",
-                body=sms_text,
-                sms_text=sms_text,
-            )
-            sms_status = "sent" if sms_res.success else "failed"
-
-            sms_log = SmsDispatchLog(
-                phone_number=normalized,
-                operator=operator,
-                gateway_provider=sms_res.provider or f"{operator}_gateway",
-                message_type="booking_confirmation",
-                message_body=sms_text,
-                status=sms_status,
-                provider_message_id=sms_res.provider_message_id,
-            )
-            db.add(sms_log)
-            await db.commit()
-
-    push_status = "skipped"
-    target_token = device_token
-    if target_token:
-        try:
-            push_res = await push_adapter.deliver(
-                recipient=target_token,
-                title="বুকিং কনফার্মেশন (Booking Confirmed)",
-                body=f"আপনার ট্রিপ বুকিং {booking.booking_reference} নিশ্চিত হয়েছে!",
-                data={
-                    "type": "booking",
-                    "booking_id": str(booking.id),
-                    "booking_reference": booking.booking_reference,
-                    "destination": booking.destination_city,
-                },
-                channel_id="booking_updates",
-            )
-            push_status = "delivered" if push_res.success else "failed"
-        except Exception:
-            push_status = "error"
-
-    return StandardResponse[dict](
-        success=True,
-        message="বুকিং কনফার্মেশন নোটিফিকেশন ও এসএমএস সফলভাবে পাঠানো হয়েছে।",
-        data={
-            "booking_id": str(booking.id),
-            "booking_reference": booking.booking_reference,
-            "sms_status": sms_status,
-            "sms_operator": operator,
-            "push_status": push_status,
-            "pnr": gds_booking.pnr_code if gds_booking else None,
-        },
-    )
-
-

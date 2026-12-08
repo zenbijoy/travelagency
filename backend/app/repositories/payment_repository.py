@@ -89,6 +89,69 @@ class PaymentRepository(BaseRepository[Payment]):
         res = await self.db.execute(stmt)
         return res.scalar_one_or_none()
 
+    async def claim_webhook_log(
+        self,
+        provider: str,
+        provider_transaction_id: Optional[str],
+        idempotency_key: str,
+        payload_hash: str,
+        client_ip: Optional[str] = None,
+    ) -> tuple[Optional[PaymentWebhookLog], bool]:
+        """Claim a webhook delivery BEFORE any business processing.
+
+        Phase 0: inserts the audit row with status="received" under the
+        DB unique constraint on ``idempotency_key``. Returns
+        ``(log, True)`` for the first delivery and ``(existing, False)``
+        when a concurrent/duplicate delivery already claimed the key —
+        the caller must then return the idempotent duplicate response
+        WITHOUT re-running confirmation, commission or loyalty. This
+        closes the old check-then-insert race where two concurrent
+        deliveries both passed ``check_webhook_idempotency`` and both
+        confirmed/credited the booking.
+        """
+        log = PaymentWebhookLog(
+            provider=provider,
+            provider_transaction_id=provider_transaction_id,
+            signature_verified=False,
+            idempotency_key=idempotency_key.strip(),
+            payload_hash=payload_hash,
+            status="received",
+            client_ip=client_ip,
+        )
+        # Phase 0: the claim insert runs inside a SAVEPOINT, not the raw
+        # session transaction. A duplicate key then rolls back only the
+        # savepoint (the session — and any objects the caller already
+        # loaded — stay usable), instead of a full session rollback
+        # expiring everything attached to it.
+        try:
+            async with self.db.begin_nested():
+                self.db.add(log)
+                await self.db.flush()
+        except IntegrityError:
+            existing = await self.check_webhook_idempotency(idempotency_key)
+            return existing, False
+        return log, True
+
+    async def update_webhook_log_status(
+        self,
+        log: PaymentWebhookLog,
+        status: str,
+        error_message: Optional[str] = None,
+        signature_verified: Optional[bool] = None,
+    ) -> PaymentWebhookLog:
+        """Move a claimed webhook log to processed/failed/ignored."""
+        log.status = status
+        if error_message is not None:
+            log.error_message = error_message
+        if signature_verified is not None:
+            log.signature_verified = signature_verified
+        if status == "processed":
+            from datetime import datetime, timezone
+
+            log.processed_at = datetime.now(timezone.utc)
+        await self.db.flush()
+        return log
+
     async def record_webhook_log(
         self,
         provider: str,

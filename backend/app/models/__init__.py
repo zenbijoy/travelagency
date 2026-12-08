@@ -174,6 +174,26 @@ from app.models.transit import (
 )
 from app.models.analytics_report import ReportExportLog, ScheduledReport
 from app.models.cms import CmsBlogArticle, CmsHomepageSection, CmsPage, CmsTranslation
+from app.models.customer_experience import (
+    AccessibilityProfile,
+    EmergencyContact,
+    SosAlert,
+    TravelStory,
+    VirtualTourMedia,
+    VoiceSession,
+)
+from app.models.growth_commerce import (
+    BundlePurchase,
+    DemandForecast,
+    FlashSale,
+    GatewayTransaction,
+    LocalExperience,
+    LocalExperienceBooking,
+    LocaleString,
+    PaymentGatewayConfig,
+    TravelBundle,
+    WaitlistEntry,
+)
 from app.models.fraud import FraudCase, FraudDetectionLog, FraudRule, SuspiciousActivity
 from app.models.review import AdminReview
 from app.models.support import SupportTicket, TicketMessage
@@ -184,6 +204,29 @@ from app.models.user import (
     AgencyTeamMember,
     HotelStaff,
     UserProfile,
+)
+
+from app.models.document_wallet import (
+    DocumentWalletAudit,
+    DocumentWalletItem,
+    DocumentWalletShare,
+)
+
+from app.models.live_trip import LiveTripEvent, LiveTripSubscription
+
+from app.models.multi_city import MultiCityLeg, MultiCityTrip, MultiCityTripVersion
+
+from app.models.offline_sync import OfflineSyncChange, OfflineSyncManifest
+
+from app.models.packing import PackingItem, PackingList
+
+from app.models.price_watch import PriceAlertEvaluation
+
+from app.models.trip_expense import (
+    CustomerExpenseSettlement,
+    CustomerExpenseSplit,
+    CustomerTripExpense,
+    ExchangeRateSnapshot,
 )
 
 __all__ = [
@@ -354,4 +397,37 @@ __all__ = [
     "FraudCase",
     "ScheduledReport",
     "ReportExportLog",
+    "VirtualTourMedia",
+    "TravelStory",
+    "EmergencyContact",
+    "SosAlert",
+    "VoiceSession",
+    "AccessibilityProfile",
+    "TravelBundle",
+    "BundlePurchase",
+    "FlashSale",
+    "DemandForecast",
+    "PaymentGatewayConfig",
+    "GatewayTransaction",
+    "LocaleString",
+    "LocalExperience",
+    "LocalExperienceBooking",
+    "WaitlistEntry",
+    "CustomerTripExpense",
+    "PackingItem",
+    "PackingList",
+    "CustomerExpenseSettlement",
+    "CustomerExpenseSplit",
+    "ExchangeRateSnapshot",
+    "DocumentWalletAudit",
+    "DocumentWalletShare",
+    "DocumentWalletItem",
+    "OfflineSyncChange",
+    "OfflineSyncManifest",
+    "LiveTripEvent",
+    "LiveTripSubscription",
+    "MultiCityTripVersion",
+    "MultiCityLeg",
+    "MultiCityTrip",
+    "PriceAlertEvaluation",
 ]

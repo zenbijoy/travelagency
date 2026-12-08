@@ -9,6 +9,7 @@ import uuid
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional, Tuple, Union
 from sqlalchemy import case, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -187,6 +188,24 @@ class LedgerService:
         if amount_paisa <= 0:
             raise BadRequestError(f"Invalid payment amount: {amount_paisa} paisa (must be > 0)")
 
+        # Phase 0 idempotency: the same (booking, payment) must never
+        # create a second pair of entries. Previously record_payment()
+        # generated a fresh transaction_group on every call with no
+        # dedupe at all; a webhook replay that slipped past the log
+        # check would double-credit escrow. Backed by the DB unique
+        # index uq_ledger_entries_booking_payment_direction (migration).
+        if booking_id is not None and payment_id is not None:
+            existing_stmt = select(LedgerEntry).where(
+                LedgerEntry.booking_id == booking_id,
+                LedgerEntry.payment_id == payment_id,
+            )
+            existing_entries = (await db.execute(existing_stmt)).scalars().all()
+            if existing_entries:
+                logger.info(
+                    "[Ledger] Duplicate record_payment ignored for "
+                    f"booking={booking_id} payment={payment_id}"
+                )
+                return existing_entries[0].transaction_group, list(existing_entries)
         # Ensure system accounts
         gateway_account = await LedgerService.get_or_create_account(
             db=db,
@@ -373,7 +392,21 @@ class LedgerService:
         if comm_obj:
             comm_obj.status = "credited"
 
-        await db.flush()
+        try:
+            await db.flush()
+        except IntegrityError:
+            # Lost the race with a concurrent release: the DB partial
+            # unique index (one escrow release per booking) rejected the
+            # second insert. The other transaction already released the
+            # funds, so roll back only this attempt and report no-op.
+            # (Callers must not have pending changes they need kept at
+            # this point — scan-ticket sets flow_step after this call.)
+            await db.rollback()
+            logger.info(
+                f"[Ledger] Escrow release race lost for booking "
+                f"{booking.booking_reference}; already released."
+            )
+            return None
 
         logger.info(
             f"[Ledger] Released escrow for booking {booking.booking_reference}: "

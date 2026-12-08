@@ -5,7 +5,17 @@ Booking Domain Models and State Machine Entities.
 import uuid
 from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional
-from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import (
+    BigInteger,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
 
@@ -16,6 +26,16 @@ from app.models.base import TimestampMixin, UUIDMixin
 class Booking(Base, TimestampMixin, UUIDMixin):
     """Corresponds to public.bookings."""
     __tablename__ = "bookings"
+
+    # Phase 0: (user_id, idempotency_key) is the DB backstop for the
+    # idempotency check-then-insert in BookingService.redeem_*.
+    # (Postgres unique constraints treat NULLs as distinct, so bookings
+    # without a key are unaffected.)
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "idempotency_key", name="uq_bookings_user_idempotency_key"
+        ),
+    )
 
     user_id: Mapped[uuid.UUID] = mapped_column(index=True, nullable=False)
     traveler_id: Mapped[Optional[uuid.UUID]] = mapped_column(index=True)
@@ -113,6 +133,15 @@ class BookingPassenger(Base, UUIDMixin):
 class BookingPayment(Base, TimestampMixin, UUIDMixin):
     """Corresponds to public.booking_payments."""
     __tablename__ = "booking_payments"
+
+    # Phase 0: one gateway transaction id can complete a payment only once
+    # per provider. Backstops the replay guard in PaymentService.
+    __table_args__ = (
+        UniqueConstraint(
+            "payment_method", "transaction_id",
+            name="uq_booking_payments_method_transaction_id",
+        ),
+    )
 
     booking_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("bookings.id", ondelete="CASCADE"), nullable=False, index=True)
     payment_method: Mapped[str] = mapped_column(Text, nullable=False)  # bkash, nagad, rocket, stripe, card, wallet

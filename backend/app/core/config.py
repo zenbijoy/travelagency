@@ -379,6 +379,18 @@ class Settings(BaseSettings):
             configured_webhook_secrets = []
             for name, secret in webhook_secrets:
                 normalized_secret = (secret or "").strip()
+                # Phase 0: a missing webhook secret was silently skipped
+                # before, so production could start with webhooks that
+                # can never verify (fail-closed per call, but invisible
+                # until the first real payment). All five providers have
+                # live webhook endpoints, so all five secrets are required.
+                if not normalized_secret:
+                    violations.append(
+                        f"{name} must be configured in production: the "
+                        f"{name} webhook endpoint is live and cannot "
+                        "verify callbacks without it."
+                    )
+                    continue
                 if (
                     len(normalized_secret) < 32
                     or normalized_secret in insecure_secrets
