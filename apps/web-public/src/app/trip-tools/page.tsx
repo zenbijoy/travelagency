@@ -4,7 +4,7 @@ import { TripToolsClient } from "./TripToolsClient";
 export const metadata: Metadata = {
   title: "ভ্রমণ সরঞ্জাম | ShopnoJatra",
   description:
-    "দামের পূর্বাভাস, লাইভ ট্রিপ স্ট্যাটাস, প্যাকিং তালিকা ও খরচের হিসাব — এক জায়গায়।",
+    "দামের পূর্বাভাস (অনুমান মাত্র) ও আবহাওয়া অনুযায়ী প্যাকিং তালিকা — এক জায়গায়।",
   alternates: { canonical: "/trip-tools" },
 };
 
@@ -17,8 +17,9 @@ export default function TripToolsPage() {
             ভ্রমণ সরঞ্জাম
           </h1>
           <p className="mt-3 text-base text-slate-600 dark:text-slate-400">
-            দামের পূর্বাভাস (অনুমান মাত্র, নিশ্চয়তা নয়), লাইভ ট্রিপ স্ট্যাটাস ও
-            আবহাওয়া অনুযায়ী প্যাকিং তালিকা।
+            দামের পূর্বাভাস (অনুমান মাত্র, নিশ্চয়তা নয়) ও আবহাওয়া অনুযায়ী
+            প্যাকিং তালিকা। লাইভ ট্রিপ ট্র্যাকিং ও খরচের হিসাব মোবাইল অ্যাপের
+            ভ্রমণ সরঞ্জামে আছে।
           </p>
         </div>
         <div className="mt-10">

@@ -69,6 +69,13 @@ export default function ScreensLayout() {
       <Stack.Screen name="payments-enhanced" />
       <Stack.Screen name="e-ticket" />
       <Stack.Screen name="price-alerts" />
+      <Stack.Screen name="price-forecast" />
+      <Stack.Screen name="live-trip-tracking" />
+      <Stack.Screen name="multi-city-planner" />
+      <Stack.Screen name="offline-mode" />
+      <Stack.Screen name="packing-list" />
+      <Stack.Screen name="trip-expenses" />
+      <Stack.Screen name="document-wallet" />
       <Stack.Screen name="group-trip" />
       <Stack.Screen name="live" />
       <Stack.Screen name="agency-chat" />

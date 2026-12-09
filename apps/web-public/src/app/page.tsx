@@ -6,6 +6,7 @@ import { DestinationCard } from '../components/DestinationCard';
 import { HotelCard } from '../components/HotelCard';
 import { TourCard } from '../components/TourCard';
 import { getDestinations, searchHotels, getTours } from '../lib/api';
+import { BundleList, FlashSaleBanner } from '../components/shopnojatra/Phase1bWidgets';
 import {
   ShieldCheckIcon,
   SparklesIcon,
@@ -119,6 +120,10 @@ export default async function HomePage() {
         </div>
       </section>
 
+      <div className="mx-auto max-w-7xl px-4 pt-10 sm:px-6 lg:px-8">
+        <FlashSaleBanner />
+      </div>
+
       {/* TRENDING DESTINATIONS SECTION */}
       <section className="bg-slate-50 py-16 dark:bg-slate-900/60 sm:py-24">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
@@ -210,6 +215,9 @@ export default async function HomePage() {
               <TourCard key={tour.id} tour={tour} />
             ))}
           </div> : <p role="status" className="mt-8 rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">{toursResult.status === 'rejected' ? 'Published itineraries are temporarily unavailable.' : 'No published itineraries are available yet.'} <Link href="/tours" className="font-semibold underline">Check the tour listings</Link>.</p>}
+        </div>
+        <div className="mt-10">
+          <BundleList />
         </div>
       </section>
 

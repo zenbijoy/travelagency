@@ -4,7 +4,7 @@
  * one ended), see the integer-paisa total, and open the version history.
  * Distinct from TripPlannerScreen (single-trip planner) and GroupTripScreen.
  */
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState, useMemo } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -16,13 +16,18 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { useTheme, type ThemeColors } from "../context/ThemeContext";
+import { useTranslation } from "react-i18next";
+import { SPACING, RADII, spacing, touchTargets } from "../theme/spacing";
+import { TYPE_SCALE } from "../theme/typography";
 import { multiCityService, MultiCityLeg, MultiCityTrip } from "../services/multiCityService";
+import { formatPaisaBDT } from "../services/priceWatchService";
 
 const emptyLeg = (seq: number): MultiCityLeg => ({
   seq,
   origin: "",
   destination: "",
-  depart_date: "2026-12-20",
+  depart_date: "",
   transport_type: "flight",
   transport_price_paisa: 0,
   hotel_price_paisa_per_night: 0,
@@ -30,7 +35,10 @@ const emptyLeg = (seq: number): MultiCityLeg => ({
 });
 
 export const MultiCityPlannerScreen: React.FC = () => {
-  const [title, setTitle] = useState("ঢাকা → কক্সবাজার → সিলেট");
+  const { t } = useTranslation();
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const [title, setTitle] = useState("");
   const [legs, setLegs] = useState<MultiCityLeg[]>([emptyLeg(1), emptyLeg(2)]);
   const [trips, setTrips] = useState<MultiCityTrip[]>([]);
   const [loading, setLoading] = useState(false);
@@ -62,10 +70,10 @@ export const MultiCityPlannerScreen: React.FC = () => {
         hotel_price_paisa_per_night: Number(leg.hotel_price_paisa_per_night) || 0,
         nights: Number(leg.nights) || 0,
       }));
-      await multiCityService.createTrip(title.trim() || "মাল্টি-সিটি ভ্রমণ", parsed);
+      await multiCityService.createTrip(title.trim() || t("tripTools.multiCity.defaultTitle"), parsed);
       await refresh();
     } catch {
-      setError("ভ্রমণপথ তৈরি হয়নি — লেগগুলো ধারাবাহিক কিনা যাচাই করুন (পরের লেগ আগের গন্তব্য থেকে শুরু হতে হবে, তারিখ বাড়তে হবে)।");
+      setError(t("tripTools.multiCity.createError"));
     } finally {
       setLoading(false);
     }
@@ -74,29 +82,29 @@ export const MultiCityPlannerScreen: React.FC = () => {
   return (
     <SafeAreaView style={styles.safe}>
       <ScrollView contentContainerStyle={styles.container}>
-        <Text style={styles.title}>মাল্টি-সিটি ভ্রমণপথ</Text>
-        <Text style={styles.label}>ভ্রমণের নাম</Text>
-        <TextInput style={styles.input} value={title} onChangeText={setTitle} />
+        <Text style={styles.title}>{t("tripTools.multiCity.title")}</Text>
+        <Text style={styles.label}>{t("tripTools.multiCity.nameLabel")}</Text>
+        <TextInput style={styles.input} value={title} onChangeText={setTitle} placeholder={t("tripTools.multiCity.namePlaceholder")} accessibilityLabel={t("tripTools.multiCity.nameLabel")} />
         {legs.map((leg, i) => (
           <View key={leg.seq} style={styles.legCard}>
-            <Text style={styles.legTitle}>লেগ {leg.seq}</Text>
-            <TextInput style={styles.input} placeholder="শুরু (যেমন Dhaka)" value={leg.origin} onChangeText={(v) => setLeg(i, { origin: v })} />
-            <TextInput style={styles.input} placeholder="গন্তব্য (যেমন Cox's Bazar)" value={leg.destination} onChangeText={(v) => setLeg(i, { destination: v })} />
-            <TextInput style={styles.input} placeholder="তারিখ YYYY-MM-DD" value={leg.depart_date} onChangeText={(v) => setLeg(i, { depart_date: v })} />
-            <TextInput style={styles.input} placeholder="পরিবহন ভাড়া (পয়সা)" keyboardType="numeric" value={String(leg.transport_price_paisa)} onChangeText={(v) => setLeg(i, { transport_price_paisa: Number(v) || 0 })} />
-            <TextInput style={styles.input} placeholder="হোটেল / রাত (পয়সা)" keyboardType="numeric" value={String(leg.hotel_price_paisa_per_night)} onChangeText={(v) => setLeg(i, { hotel_price_paisa_per_night: Number(v) || 0 })} />
-            <TextInput style={styles.input} placeholder="রাতের সংখ্যা" keyboardType="numeric" value={String(leg.nights)} onChangeText={(v) => setLeg(i, { nights: Number(v) || 0 })} />
+            <Text style={styles.legTitle}>{t("tripTools.multiCity.legTitle", { seq: leg.seq })}</Text>
+            <TextInput style={styles.input} placeholder={t("tripTools.multiCity.originPlaceholder")} value={leg.origin} onChangeText={(v) => setLeg(i, { origin: v })} />
+            <TextInput style={styles.input} placeholder={t("tripTools.multiCity.destinationPlaceholder")} value={leg.destination} onChangeText={(v) => setLeg(i, { destination: v })} />
+            <TextInput style={styles.input} placeholder={t("tripTools.multiCity.datePlaceholder")} value={leg.depart_date} onChangeText={(v) => setLeg(i, { depart_date: v })} />
+            <TextInput style={styles.input} placeholder={t("tripTools.multiCity.transportPlaceholder")} keyboardType="numeric" value={String(leg.transport_price_paisa)} onChangeText={(v) => setLeg(i, { transport_price_paisa: Number(v) || 0 })} />
+            <TextInput style={styles.input} placeholder={t("tripTools.multiCity.hotelPlaceholder")} keyboardType="numeric" value={String(leg.hotel_price_paisa_per_night)} onChangeText={(v) => setLeg(i, { hotel_price_paisa_per_night: Number(v) || 0 })} />
+            <TextInput style={styles.input} placeholder={t("tripTools.multiCity.nightsPlaceholder")} keyboardType="numeric" value={String(leg.nights)} onChangeText={(v) => setLeg(i, { nights: Number(v) || 0 })} />
           </View>
         ))}
-        <TouchableOpacity style={styles.addButton} onPress={() => setLegs((prev) => [...prev, emptyLeg(prev.length + 1)])}>
-          <Text style={styles.addButtonText}>+ আরেকটি লেগ যোগ করুন</Text>
+        <TouchableOpacity style={styles.addButton} onPress={() => setLegs((prev) => [...prev, emptyLeg(prev.length + 1)])} accessibilityRole="button" accessibilityLabel={t("tripTools.multiCity.addLeg")}>
+          <Text style={styles.addButtonText}>{t("tripTools.multiCity.addLeg")}</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={styles.button} onPress={create} disabled={loading}>
-          {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>ভ্রমণপথ সংরক্ষণ করুন</Text>}
+        <TouchableOpacity style={[styles.button, loading && styles.buttonDisabled]} onPress={create} disabled={loading} accessibilityRole="button" accessibilityLabel={t("tripTools.multiCity.save")} accessibilityState={{ disabled: loading }}>
+          {loading ? <ActivityIndicator color={colors.primaryForeground} /> : <Text style={styles.buttonText}>{t("tripTools.multiCity.save")}</Text>}
         </TouchableOpacity>
-        {error ? <Text style={styles.error}>{error}</Text> : null}
+        {error ? <Text style={styles.error} accessibilityLiveRegion="polite">{error}</Text> : null}
 
-        <Text style={styles.sectionTitle}>আমার ভ্রমণপথ</Text>
+        <Text style={styles.sectionTitle}>{t("tripTools.multiCity.myTrips")}</Text>
         <FlatList
           data={trips}
           scrollEnabled={false}
@@ -104,7 +112,7 @@ export const MultiCityPlannerScreen: React.FC = () => {
           renderItem={({ item }) => (
             <View style={styles.tripCard}>
               <Text style={styles.tripTitle}>{item.title}</Text>
-              <Text style={styles.row}>মোট: ৳{(item.total_price_paisa / 100).toLocaleString("en-IN")} • সংস্করণ v{item.version_no} • {item.status}</Text>
+              <Text style={styles.row}>{t("tripTools.multiCity.total", { total: formatPaisaBDT(item.total_price_paisa), version: item.version_no, status: t(`tripTools.multiCity.status_${item.status}`, { defaultValue: item.status }) })}</Text>
               {item.legs.map((leg) => (
                 <Text key={leg.seq} style={styles.row}>
                   {leg.seq}. {leg.origin} → {leg.destination} ({leg.depart_date})
@@ -112,28 +120,30 @@ export const MultiCityPlannerScreen: React.FC = () => {
               ))}
             </View>
           )}
-          ListEmptyComponent={<Text style={styles.row}>এখনো কোনো ভ্রমণপথ নেই।</Text>}
+          ListEmptyComponent={<Text style={styles.row}>{t("tripTools.multiCity.empty")}</Text>}
         />
       </ScrollView>
     </SafeAreaView>
   );
 };
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: "#fff" },
-  container: { padding: 16 },
-  title: { fontSize: 22, fontWeight: "700", color: "#111" },
-  label: { fontSize: 13, fontWeight: "600", color: "#333", marginTop: 12 },
-  input: { borderWidth: 1, borderColor: "#ddd", borderRadius: 8, padding: 10, marginTop: 6, fontSize: 15 },
-  legCard: { borderWidth: 1, borderColor: "#e3e3e3", borderRadius: 12, padding: 12, marginTop: 12 },
-  legTitle: { fontSize: 15, fontWeight: "700" },
-  addButton: { padding: 10, alignItems: "center", marginTop: 10 },
-  addButtonText: { color: "#0b5fff", fontWeight: "700" },
-  button: { backgroundColor: "#0b5fff", borderRadius: 8, padding: 12, alignItems: "center", marginTop: 8 },
-  buttonText: { color: "#fff", fontWeight: "700", fontSize: 15 },
-  error: { color: "#b00020", marginTop: 10 },
-  sectionTitle: { fontSize: 17, fontWeight: "700", marginTop: 20, marginBottom: 8 },
-  tripCard: { borderWidth: 1, borderColor: "#e3e3e3", borderRadius: 12, padding: 12, marginBottom: 10 },
-  tripTitle: { fontSize: 15, fontWeight: "700" },
-  row: { fontSize: 13, color: "#444", marginTop: 4 },
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
+  safe: { flex: 1, backgroundColor: colors.background },
+  container: { padding: SPACING.base },
+  title: { fontSize: TYPE_SCALE["2xl"], fontWeight: "700", color: colors.text },
+  label: { fontSize: TYPE_SCALE.caption, fontWeight: "600", color: colors.text, marginTop: SPACING.md },
+  input: { borderWidth: 1, borderColor: colors.border, borderRadius: RADII.sm, padding: spacing[2.5], marginTop: spacing[1.5], fontSize: TYPE_SCALE.sm },
+  legCard: { borderWidth: 1, borderColor: colors.border, borderRadius: RADII.md, padding: SPACING.md, marginTop: SPACING.md },
+  legTitle: { fontSize: TYPE_SCALE.sm, fontWeight: "700" },
+  addButton: { padding: spacing[2.5], alignItems: "center", minHeight: touchTargets.min, justifyContent: "center", marginTop: spacing[2.5] },
+  addButtonText: { color: colors.primary, fontWeight: "700" },
+  button: { backgroundColor: colors.primary, minHeight: touchTargets.min, justifyContent: "center", borderRadius: RADII.sm, padding: SPACING.md, alignItems: "center", marginTop: SPACING.sm },
+  buttonText: { color: colors.primaryForeground, fontWeight: "700", fontSize: TYPE_SCALE.sm },
+  error: { color: colors.danger, marginTop: spacing[2.5] },
+  sectionTitle: { fontSize: TYPE_SCALE.lg, fontWeight: "700", marginTop: SPACING.lg, marginBottom: SPACING.sm },
+  tripCard: { borderWidth: 1, borderColor: colors.border, borderRadius: RADII.md, padding: SPACING.md, marginBottom: spacing[2.5] },
+  tripTitle: { fontSize: TYPE_SCALE.sm, fontWeight: "700" },
+  row: { fontSize: TYPE_SCALE.caption, color: colors.textSecondary, marginTop: SPACING.xs },
+  buttonDisabled: { opacity: 0.6 },
+  actionButton: { minHeight: touchTargets.min, justifyContent: "center", paddingHorizontal: SPACING.xs },
 });

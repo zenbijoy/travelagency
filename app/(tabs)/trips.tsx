@@ -37,6 +37,16 @@ import { useBookingRealtimeSync } from "../../src/services/bookingRealtimeServic
 import { useResponsive } from "../../src/hooks/useResponsive";
 
 const TRIP_BLUE = "#E5A93C";
+
+const TRIP_TOOLS_LINKS = [
+  { route: ROUTES.SCREENS.PRICE_FORECAST, icon: "trending-up", labelKey: "tripTools.priceForecast.title" },
+  { route: ROUTES.SCREENS.LIVE_TRIP_TRACKING, icon: "navigate", labelKey: "tripTools.liveTrip.title" },
+  { route: ROUTES.SCREENS.MULTI_CITY_PLANNER, icon: "map", labelKey: "tripTools.multiCity.title" },
+  { route: ROUTES.SCREENS.OFFLINE_MODE, icon: "cloud-offline", labelKey: "tripTools.offline.title" },
+  { route: ROUTES.SCREENS.PACKING_LIST, icon: "briefcase", labelKey: "tripTools.packing.title" },
+  { route: ROUTES.SCREENS.TRIP_EXPENSES, icon: "wallet", labelKey: "tripTools.expenses.title" },
+  { route: ROUTES.SCREENS.DOCUMENT_WALLET, icon: "document-text", labelKey: "tripTools.docWallet.title" },
+] as const;
 const TRIP_PINK = "#FFF0F3";
 const ACCENT_YELLOW = "#FACC15";
 
@@ -435,6 +445,54 @@ export default function TripsTab() {
             </Text>
           </Pressable>
         </ScrollView>
+      </View>
+
+
+      {/* Trip Tools — Phase 1 customer tools (features 1-7), wired from the Trips tab */}
+      <View
+        style={{
+          marginHorizontal: 16,
+          marginTop: 12,
+          padding: 16,
+          borderRadius: 16,
+          borderWidth: 1,
+          borderColor: colors.border,
+          backgroundColor: colors.card,
+        }}
+      >
+        <Text style={{ fontSize: 17, fontWeight: "700", color: colors.text }}>
+          {t("tripTools.hubTitle")}
+        </Text>
+        <Text style={{ fontSize: 13, color: colors.textSecondary, marginTop: 4 }}>
+          {t("tripTools.hubSubtitle")}
+        </Text>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
+          {TRIP_TOOLS_LINKS.map((tool) => (
+            <Pressable
+              key={tool.route}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 6,
+                minHeight: 44,
+                paddingHorizontal: 12,
+                paddingVertical: 10,
+                borderRadius: 999,
+                borderWidth: 1,
+                borderColor: colors.border,
+                backgroundColor: colors.background,
+              }}
+              onPress={() => router.push(tool.route as Href)}
+              accessibilityRole="button"
+              accessibilityLabel={t(tool.labelKey)}
+            >
+              <Ionicons name={tool.icon as never} size={18} color={colors.primary} />
+              <Text style={{ fontSize: 13, fontWeight: "600", color: colors.text }}>
+                {t(tool.labelKey)}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
       </View>
 
       <Animated.ScrollView

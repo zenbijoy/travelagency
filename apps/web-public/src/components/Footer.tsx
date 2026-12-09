@@ -49,6 +49,11 @@ export function Footer() {
                 </Link>
               </li>
               <li>
+                <Link href="/trip-tools" className="transition hover:text-gold-400">
+                  Trip Tools
+                </Link>
+              </li>
+              <li>
                 <Link href="/about" className="transition hover:text-gold-400">
                   About ShopnoJatra
                 </Link>

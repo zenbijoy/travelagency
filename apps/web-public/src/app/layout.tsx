@@ -4,6 +4,7 @@ import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import { ThemeProvider } from '../lib/theme-context';
 import { ErrorBoundary } from '../components/ErrorBoundary';
+import { SosButton } from '../components/shopnojatra/Phase1bWidgets';
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://shopnojatra.com';
 
@@ -75,6 +76,9 @@ export default function RootLayout({
             <ErrorBoundary>{children}</ErrorBoundary>
           </main>
           <Footer />
+          <div className="fixed bottom-4 right-4 z-50">
+            <SosButton />
+          </div>
         </ThemeProvider>
       </body>
     </html>

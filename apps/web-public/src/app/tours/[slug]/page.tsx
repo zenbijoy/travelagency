@@ -8,6 +8,7 @@ import { getTourBySlug, getTours } from '../../../lib/api';
 import { serializeJsonLd } from '../../../lib/seo';
 import { Tour } from '../../../types';
 import { BookingModal } from '../../../components/BookingModal';
+import { AccessibilityList, VirtualTourViewer } from '../../../components/shopnojatra/Phase1bWidgets';
 import { TourCard } from '../../../components/TourCard';
 import {
   StarIcon,
@@ -150,6 +151,10 @@ export default function TourDetailPage() {
               <p className="mt-4 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
                 {tour.overview}
               </p>
+              <div className="mt-6 space-y-6">
+                <VirtualTourViewer entityType="tour" entityId={tour.id} entityName={tour.title} />
+                <AccessibilityList entityType="tour" />
+              </div>
             </section>
 
             {/* ITINERARY TIMELINE */}

@@ -7,6 +7,7 @@ import { getHotelById } from '../../../lib/api';
 import { serializeJsonLd } from '../../../lib/seo';
 import { Hotel, HotelRoom } from '../../../types';
 import { BookingModal } from '../../../components/BookingModal';
+import { AccessibilityList, VirtualTourViewer, WaitlistForm } from '../../../components/shopnojatra/Phase1bWidgets';
 import {
   StarIcon,
   MapPinIcon,
@@ -171,6 +172,10 @@ export default function HotelDetailPage() {
                   </div>
                 ))}
               </div>
+              <div className="mt-8 space-y-6">
+                <VirtualTourViewer entityType="hotel" entityId={id} entityName={hotel.name} />
+                <AccessibilityList entityType="hotel" />
+              </div>
             </section>
 
             {/* ROOM SELECTION SECTION */}
@@ -247,6 +252,8 @@ export default function HotelDetailPage() {
                 })}
               </div>
             </section>
+
+            <WaitlistForm entityType="hotel" entityId={id} entityName={hotel.name} />
 
             {/* Guest Reviews */}
             <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-8">

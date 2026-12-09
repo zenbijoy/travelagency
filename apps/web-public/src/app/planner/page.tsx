@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { TripPlannerClient } from "../../components/TripPlannerClient";
+import { VoiceAssistantPanel } from "../../components/shopnojatra/Phase1bWidgets";
 
 export const metadata: Metadata = {
   title: "AI Smart Trip Planner & Budget Estimator | ShopnoJatra",
@@ -31,6 +32,10 @@ export default async function PlannerPage({
 
         <div className="mt-10">
           <TripPlannerClient initialDestination={resolved.destination || ""} />
+        </div>
+
+        <div className="mt-8">
+          <VoiceAssistantPanel />
         </div>
       </div>
     </div>

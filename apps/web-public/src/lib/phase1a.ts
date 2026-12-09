@@ -50,7 +50,7 @@ export interface ProviderStatus {
 
 export const formatPaisaBDT = (paisa: number | null | undefined): string => {
   if (paisa === null || paisa === undefined) return "—";
-  return `৳${(paisa / 100).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+  return `৳${(paisa / 100).toLocaleString("bn-BD", { maximumFractionDigits: 0 })}`;
 };
 
 export const phase1aClient = {

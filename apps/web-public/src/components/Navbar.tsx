@@ -19,6 +19,7 @@ export function Navbar() {
     { href: '/tours', label: 'Tours' },
     { href: '/destinations', label: 'Destinations' },
     { href: '/planner', label: 'AI Planner' },
+    { href: '/trip-tools', label: 'Trip Tools' },
     { href: '/wishlist', label: 'Wishlist' },
     { href: '/compare', label: 'Compare' },
   ];
